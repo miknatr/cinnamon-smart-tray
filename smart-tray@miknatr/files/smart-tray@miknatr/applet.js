@@ -200,10 +200,14 @@ class SmartTrayApplet extends Applet.Applet {
         this._placeAll();
     }
 
-    _forgetId(id) {
+    _forgetIds(ids) {
+        if (!ids.length) return;
+        // Cinnamon 6.6 saves the whole profile synchronously on every setValue.
+        let forgotten = new Set(ids);
         for (let key of PLACEMENT_KEYS) {
             let list = this._getList(key);
-            if (list.includes(id)) this.settings.setValue(key, list.filter(n => n !== id));
+            let kept = list.filter(id => !forgotten.has(id));
+            if (kept.length !== list.length) this.settings.setValue(key, kept);
         }
     }
 
@@ -356,6 +360,7 @@ class SmartTrayApplet extends Applet.Applet {
         entry.propsId = proxy.connect("g-properties-changed", (p, changed) => {
             let props = changed.deep_unpack();
             if ("Name" in props) this._identify(entry);
+            if ("IconName" in props && this.popup.editor.visible) this.popup.refresh();
             if ("Visible" in props) this._layoutGridLater();
         });
 
@@ -398,9 +403,15 @@ class SmartTrayApplet extends Applet.Applet {
 
     _identify(entry) {
         entry.role = (entry.proxy.name || "").toLowerCase();
-        this._updateIconName(entry);
+        // A dedicated panel applet may claim or release an icon when its
+        // name changes, even when its saved program ID stays the same.
+        if (this._shouldDisplay(entry) !== !!entry.icon) {
+            this._place(entry);
+            this._afterPlacementChange();
+        } else {
+            this._updateIconName(entry);
+        }
 
-        // Known program: renames don't change anything.
         if (entry.progId) return;
 
         entry.nativeId = nativeId(entry.role);
@@ -502,10 +513,8 @@ class SmartTrayApplet extends Applet.Applet {
 
         // An existing program preference wins over a temporary name.
         if (oldId && !isPending(oldId) && !inUse.has(oldId)) leftovers.unshift(oldId);
-        for (let id of leftovers) {
-            this._mergeInto(id, newId);
-            this._forgetId(id);
-        }
+        for (let id of leftovers) this._mergeInto(id, newId);
+        this._forgetIds(leftovers);
 
         entry.id = newId;
         if (leftovers.length) this._log("Merged previous icon preferences");
@@ -521,14 +530,14 @@ class SmartTrayApplet extends Applet.Applet {
         }
     }
 
-    _place(entry, {rememberOrder = true} = {}) {
-        let where = "none";
-        if (entry.settled && (entry.legacy || !this._otherXApp) && !this._ignoredByOtherApplet(entry)) {
-            where = this._isHidden(entry.id) ? "overflow" : "panel";
-        }
+    _shouldDisplay(entry) {
+        return entry.settled && (entry.legacy || !this._otherXApp) && !this._ignoredByOtherApplet(entry);
+    }
 
-        if (where === "none") {
+    _place(entry, {rememberOrder = true} = {}) {
+        if (!this._shouldDisplay(entry)) {
             if (entry.icon) {
+                if (this._handoff?.entry === entry) this.closeOverflow();
                 if (this.drag.entry === entry) this.drag.cancel();
                 entry.icon.destroy();
                 entry.icon = null;
@@ -536,6 +545,7 @@ class SmartTrayApplet extends Applet.Applet {
             return;
         }
 
+        let where = this._isHidden(entry.id) ? "overflow" : "panel";
         if (rememberOrder && !isPending(entry.id)) {
             let order = this._getList("icon-order");
             if (!order.includes(entry.id)) this.settings.setValue("icon-order", [entry.id, ...order]);

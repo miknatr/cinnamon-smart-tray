@@ -92,7 +92,9 @@ def panel_icon(index):
 
 def check_file_icon(icon):
     # The tile can have the correct size even when the image is half-size.
-    wait(lambda: evaluate(f"!!{icon}.icon_holder.child?.mapped && {icon}.icon_holder.child.height > 0"))
+    # The proxy size and texture can arrive in either order after a panel move.
+    wait(lambda: evaluate(f"((i) => i.icon_holder.child?.mapped && i.icon_holder.child.height > 0 && "
+                          f"i.icon_holder.child.height === i.proxy.icon_size * global.ui_scale)({icon})"))
     width, height, size = evaluate(f"((i) => [i.icon_holder.child.width, i.icon_holder.child.height, "
                                    f"i.proxy.icon_size])({icon})")
     assert width == height == size * scale, (width, height, size, scale)
@@ -293,6 +295,109 @@ def check_keyboard():
     events.clear()
 
 
+def check_editor(native):
+    # Enough rows to scroll. A focused forget button must be visible before
+    # Enter can remove anything, even when tabbing backwards from the header.
+    evaluate("a.popup._forgetInactive()")
+    evaluate('a.settings.setValue("shown-list", Array.from({length: 40}, (_, i) => "app-" + i))')
+    native.set_icon_name("folder")
+    wait(lambda: evaluate("a.ordered(false).some(e => e.id === 'test-icon' && e.proxy.icon_name === 'folder')"))
+    evaluate("a.popup._page(true)")
+    evaluate("a.menu.open(false)")
+    wait(lambda: 590 * scale <= menu_size()[0] <= 600 * scale)
+    height, content, viewport = menu_size()
+    assert content > viewport > 0, (height, content, viewport)
+    last = "a.popup.list.get_last_child()"
+    visible = """((f, s) => {
+        if (!f || !s.contains(f) || !f.mapped) return false;
+        let y = Math.round(f.get_transformed_position()[1] - s.get_transformed_position()[1]);
+        return y >= 0 && y + f.height <= s.height;
+    })(global.stage.key_focus, a.popup.scroll)"""
+    press_key("Shift+Tab", last + ".get_last_child()")
+    wait(lambda: evaluate(visible))
+    press_key("Shift+Tab", last + ".get_first_child()")
+    wait(lambda: evaluate(visible))
+    press_key("Tab", last + ".get_last_child()")
+
+    # Artwork changes must not rebuild the editor or move its focus.
+    preview = "a.popup.list.get_first_child().get_first_child().child.get_first_child()"
+    assert evaluate(preview + ".icon_name") == "folder"
+    scroll = "a.popup.scroll.get_vscroll_bar().get_adjustment().value"
+    offset = evaluate(scroll)
+    native.set_icon_name("user-home")
+    wait(lambda: evaluate(preview + ".icon_name") == "user-home")
+    assert evaluate(scroll) == offset and evaluate(visible)
+    assert evaluate(f"global.stage.key_focus === {last}.get_last_child()")
+
+    press_key("Return")
+    wait(lambda: evaluate("a._getList('shown-list').length === 39"))
+    wait(lambda: evaluate(f"global.stage.key_focus === {last}.get_first_child()") and evaluate(visible))
+    # A second Enter toggles the new row instead of forgetting the next app.
+    press_key("Return")
+    wait(lambda: evaluate("a._getList('shown-list').length === 38 && a._getList('hidden-list').length === 1"))
+    assert evaluate("a.menu.isOpen && a.popup.editor.visible") and evaluate(visible)
+    evaluate("a.closeOverflow()")
+
+
+def check_bulk_cleanup():
+    # Count settings updates, not elapsed time. On 6.6 each update writes the
+    # entire profile. The second cleanup should have nothing left to save.
+    before = order()
+    writes = evaluate("""(() => {
+        let s = a.settings, ids = Array.from({length: 100}, (_, i) => 'old-' + i);
+        s.setValue('hidden-list', ids.slice(0, 50));
+        s.setValue('shown-list', ['test-icon', ...ids.slice(50)]);
+        s.setValue('icon-order', [...a.ordered(false).map(e => e.id), ...ids]);
+        let calls = [], original = s.setValue;
+        s.setValue = (key, value) => { calls.push(key); original.call(s, key, value); };
+        try {
+            a.popup._forgetInactive();
+            a.popup._forgetInactive();
+        } finally {
+            s.setValue = original;
+        }
+        return calls;
+    })()""")
+    assert sorted(writes) == ["hidden-list", "icon-order", "shown-list"], writes
+    assert evaluate("a._getList('hidden-list')") == []
+    assert evaluate("a._getList('shown-list')") == ["test-icon"]
+    assert evaluate("a._getList('icon-order')") == before
+
+
+def check_renamed_role(client, name, app_id):
+    saved = evaluate("['hidden-list', 'shown-list', 'icon-order'].map(k => a._getList(k))")
+    evaluate("imports.ui.main.systrayManager.registerTrayIconReplacement('claimed', 'tray-review')")
+    client.set_name("Claimed")
+    wait(lambda: app_id not in order() + order(True))
+    evaluate(f"a.popup._forgetInactive('{app_id}')")
+    client.set_name(name)
+    wait(lambda: app_id in order())
+    assert evaluate("['hidden-list', 'shown-list', 'icon-order'].map(k => a._getList(k))") == saved
+    evaluate("imports.ui.main.systrayManager.unregisterTrayIconReplacement('tray-review')")
+
+
+def check_text_indicator(client, hidden):
+    icon = f"a.ordered({json.dumps(hidden)}).find(e => e.id === 'sample-0').icon"
+    client.set_label("15°C")
+    client.set_icon_name("")
+    short = (f"{icon}.label.mapped && {icon}.label.text === '15°C' && !{icon}.icon_holder.mapped && "
+             f"!{icon}.label.clutter_text.get_layout().is_ellipsized()")
+    wait(lambda: evaluate(short))
+    client.set_icon_name("folder")
+    wait(lambda: evaluate(f"{icon}.icon_holder.mapped && !{icon}.label.mapped"))
+    client.set_icon_name("")
+    wait(lambda: evaluate(short))
+    # The label is plain text even if the client's own tooltip contains markup.
+    value = "15°C <inside> & <b>outside</b>"
+    client.set_label(value)
+    client.set_tooltip_text("<b>Details</b>")
+    wait(lambda: evaluate(f"{icon}.icon_holder.mapped && !{icon}.label.mapped && "
+                          f"{icon}._tooltip._tooltip.text") == value + "\nDetails")
+    assert evaluate(f"{icon}.actor.get_accessible().accessible_description") == value
+    client.set_label("15°C")
+    wait(lambda: evaluate(short))
+
+
 def check_legacy_menu(in_popup):
     before = hold_legacy(3)
     x, y = map(int, centre("legacy.icon.actor"))
@@ -353,6 +458,35 @@ def check_log():
         assert error not in text, error
 
 
+def check_mixed_displays(client):
+    # The nested compositor uses logical coordinates on 6.8 and physical ones on 6.6.
+    assert evaluate("global.display.get_n_monitors() === 2 && "
+                    "[0,1].every(i => global.display.get_monitor_scale(i) === i + 1)")
+    path = Path(os.environ["XDG_DATA_HOME"]) / "cinnamon/applets/smart-tray@miknatr/icon.png"
+    client.set_icon_name(str(path))
+    wait(lambda: evaluate("a.ordered(false).find(e => e.id === 'test-icon').proxy.icon_name") == str(path))
+    for monitor in (1, 0):
+        evaluate(f"global.settings.set_strv('panels-enabled', ['1:{monitor}:bottom'])")
+        wait(lambda: evaluate(f"a?.panel.monitorIndex === {monitor} && a.ordered(false).length === 2"))
+        for hidden in (False, True):
+            if hidden:
+                evaluate("a._setHidden('test-icon', true)")
+                evaluate("a.menu.open(false)")
+            icon = f"a.ordered({json.dumps(hidden)}).find(e => e.id === 'test-icon').icon"
+            actor = icon + ".actor"
+            wait(lambda: evaluate(f"{actor}.mapped && {actor}.has_allocation() && "
+                                  f"imports.ui.main.layoutManager.findMonitorForActor({actor})?.index === {monitor}"))
+            check_file_icon(icon)
+            # On 6.8 the texture loader also tracks the output's resource scale.
+            if isinstance(evaluate(f"{actor}.get_resource_scale()"), (int, float)):
+                wait(lambda: evaluate(f"{icon}._fileScale") == monitor + 1)
+            move_to(actor)
+            wait(lambda: evaluate("global.get_pointer().slice(0, 2)") == screen_center(actor))
+        evaluate("a.closeOverflow()")
+        evaluate("a._setHidden('test-icon', false)")
+    print("PASS: file icon size, popup position and pointer on 1× and 2× Wayland monitors")
+
+
 def check_wayland():
     assert evaluate("imports.gi.Meta.is_wayland_compositor() && !a.dispatcher && a._legacy.size === 0")
     icons = []
@@ -401,12 +535,19 @@ def check_wayland():
     drag("a.ordered(true)[0].icon.actor", panel_icon(0))
     assert order() == ["new-item", "test-icon"] and order(True) == []
     assert evaluate(idle) and events == ["press", "release"]
+    if mixed:
+        evaluate("a.closeOverflow()")
+        check_mixed_displays(icons[0])
     check_log()
     print("PASS: nested Wayland, XApp icons, click, drag, visibility, management, artwork, color settings, "
           "reload, XEmbed disabled")
 
 
-wayland = sys.argv[1:] == ["--wayland"]
+mixed = sys.argv[1:] == ["--wayland-mixed"]
+wayland = mixed or sys.argv[1:] == ["--wayland"]
+if mixed:
+    os.environ.update(MUFFIN_DEBUG_NUM_DUMMY_MONITORS="2", MUFFIN_DEBUG_DUMMY_MONITOR_SCALES="1,2",
+                      MUFFIN_DEBUG_DUMMY_MODE_SPECS="1920x1200")
 fake_name = "org.kde.StatusNotifierItem-99999999-1"
 register_notifier(fake_name)
 shell = start_shell()
@@ -664,6 +805,7 @@ try:
     evaluate(f"{forget}.activate(null)")
     assert evaluate(lists) == saved
     evaluate("imports.ui.main.systrayManager.unregisterTrayIconReplacement('tray-test')")
+    check_renamed_role(native, "test-icon", "test-icon")
     native.set_tooltip_text("CopyQ <IMAGE>")
     evaluate("a._setHidden('test-icon', true)")
     wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
@@ -826,15 +968,8 @@ try:
     click(panel_icon(0))
     wait(lambda: events.count("new-release") == 3)
 
-    # Open from the context menu path with enough rows to exceed 75% of 800px.
-    evaluate('a.settings.setValue("shown-list", Array.from({length: 40}, (_, i) => "app-" + i))')
-    evaluate("a.popup._page(true)")
-    evaluate("a.menu.open(false)")
-    time.sleep(.25)
-    height, content, viewport = menu_size()
-    assert 590 * scale <= height <= 600 * scale and content > viewport, (height, content, viewport,
-        evaluate("[a.menu.isOpen, a.popup.editor.visible, a.popup.scroll.style]"))
-    evaluate("a.closeOverflow()")
+    check_editor(native)
+    check_bulk_cleanup()
     reinstall()
 
     # XApp can publish a title from the start, even without a user action.
@@ -889,6 +1024,7 @@ try:
     pending.set_name("other title")
     wait(lambda: evaluate("Object.values(a.entries).some(e => e.role === 'other title')"))
     assert "app:tray-helper" in order()
+    check_renamed_role(pending, "other title", "app:tray-helper")
     wait_for_save()
     saved = json.loads(config.read_text())
     for key in ["hidden-list", "shown-list", "icon-order"]:
@@ -913,6 +1049,7 @@ try:
     time.sleep(.35)
     height, content, viewport = menu_size("gridScroll")
     assert 550 * scale < height <= 600 * scale and content > viewport, (height, content, viewport)
+    check_text_indicator(extra[0], True)
     press_key("Shift+Tab", "a.popup.home.get_last_child()")
     press_key("Shift+Tab", "a.ordered(true).at(-1).icon.actor")
     wait(lambda: evaluate("a.popup.gridScroll.get_vscroll_bar().get_adjustment().value > 0"))
@@ -923,12 +1060,14 @@ try:
     # Move the actual panel and check how Cinnamon reorients the applet.
     evaluate("global.settings.set_strv('panels-enabled', ['1:0:left'])")
     wait(lambda: evaluate("!!a?.manager_container.vertical && a.ordered(false).length === 13"))
+    check_text_indicator(extra[0], False)
     evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom'])")
     wait(lambda: evaluate("!!a && !a.manager_container.vertical && a.ordered(false).length === 13"))
     check_log()
     print("PASS: XApp, XEmbed, icon colors, keyboard, clicks, scrolling, panel and popup drag, new and returning apps, "
           "visibility, forget, redisplay, tray switch, reload, identity, hover, GTK menus, cancelled holds, "
-          "Cinnamon restart, dark and light themes, scale, orientation")
+          "Cinnamon restart, dark and light themes, scale, orientation, editor focus and previews, "
+          "bulk cleanup, role changes, text indicators")
 except Exception:
     print(log.read_text()[-5000:])
     raise

@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 21:26+0200\n"
+"POT-Creation-Date: 2026-12-28 00:42+0200\n"
 "PO-Revision-Date: 2026-12-27 23:13+0200\n"
 "Last-Translator: Smart Tray contributors\n"
 "Language-Team: Turkish\n"
@@ -61,36 +61,36 @@ msgstr "Tümünü gizle"
 msgid "Forget inactive apps"
 msgstr "Etkin olmayan uygulamaları unut"
 
-#. popup.js:171
+#. popup.js:173
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] "%d gizli simge"
 msgstr[1] "%d gizli simge"
 
-#. popup.js:266
+#. popup.js:270
 msgid "No tray icons yet"
 msgstr "Sistem çekmecesinde henüz simge yok"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not running"
 msgstr "Çalışmayan uygulamalar"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not managed by Smart Tray"
 msgstr "Smart Tray’in yönetmediği simgeler"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr "%s, panelde gösteriliyor"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, hidden"
 msgstr "%s, gizli"
 
-#. popup.js:306 popup.js:309
+#. popup.js:343 popup.js:347
 #, javascript-format
 msgid "Forget %s"
 msgstr "%s uygulamasını unut"

@@ -8,7 +8,7 @@ Pin frequently used apps to the panel. Keep everything else in a compact grid be
 
 ## Install
 
-Use a regular user account on Linux Mint Cinnamon. You need Git to clone the repository, Bash and GNU coreutils to install it, and Cinnamon with its XApp libraries and introspection bindings to run it. The optional reload uses `gsettings` and `gdbus` from GLib.
+Use a regular user account on Linux Mint with **Cinnamon 6.6 or later**. You need Git to clone the repository, Bash and GNU coreutils to install it, and the XApp libraries and introspection bindings to run it. The optional reload uses `gsettings` and `gdbus` from GLib.
 
 ```sh
 git clone https://github.com/miknatr/cinnamon-smart-tray.git
@@ -52,9 +52,13 @@ Profiles live under `${XDG_CONFIG_HOME:-$HOME/.config}/cinnamon/spices/`. Existi
 
 With the popup open, press **Tab** to focus the first hidden icon. Use **Tab**, **Shift+Tab** or the arrow keys to move. **F6** switches between the popup and the panel. **Enter** (including keypad Enter) or **Space** activates the focused icon like a left-click. **Esc** closes the popup.
 
+In **Manage icons**, the list scrolls to keep the focused row visible. After you forget an app, focus moves to a nearby visibility switch. Pressing **Enter** again toggles that switch.
+
 New apps appear first in their group. **Hide new icons by default** puts an app in the grid the first time Smart Tray sees it. Switching this option on or off leaves known apps where they are. Returning apps recover their slots even if you swapped other icons while they were closed. Apps sharing one identifier share a preference and position.
 
 You can customize the panel button, count, hover delays, icon size and maximum columns. Short menus fit their contents. Long lists and grids scroll at 75% of the current monitor height.
+
+Some apps send only text, such as **15°C**. On a vertical panel or in the grid, Smart Tray shows up to five characters directly. For longer or multiline values, hover over the information icon to read the full text.
 
 | Hidden icons | Manage icons |
 | --- | --- |
@@ -89,7 +93,7 @@ An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any 
 
 ## Compatibility and troubleshooting
 
-- **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. A nested Wayland test covers XApp clicks, dragging, visibility and reloads with Xwayland disabled. Native Wayland pointer input and mixed-scale monitors still need testing.
+- **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. Nested Wayland sessions with Xwayland disabled covered XApp clicks, dragging, visibility, reloads and moving the panel between virtual 1× and 2× displays. A full Wayland desktop on physical displays still needs testing.
 - **Missing or duplicate icons** can indicate competing trays. Smart Tray yields XEmbed to a running System Tray and XApp icons to a running XApp Status Applet or Tray Overflow. Cinnamon may also dedicate an icon to a separate network or sound applet. After switching, restart the affected app if it hasn’t registered again.
 - **Forget inactive apps** skips entries under **Not managed by Smart Tray**. Smart Tray keeps these settings until it can tell whether the apps are running. This includes saved XEmbed icons on Wayland.
 - **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the user's XDG data directory and standard Steam and Flatpak paths for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID. The automated test uses a simulated shortcut and prefix. A separate check with Battle.net confirmed grid scaling and the right-click menu on X11 at 2×.

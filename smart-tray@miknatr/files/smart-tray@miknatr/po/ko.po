@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 21:26+0200\n"
+"POT-Creation-Date: 2026-12-28 00:42+0200\n"
 "PO-Revision-Date: 2026-12-27 23:15+0200\n"
 "Last-Translator: Smart Tray contributors\n"
 "Language-Team: Korean\n"
@@ -61,35 +61,35 @@ msgstr "모두 숨기기"
 msgid "Forget inactive apps"
 msgstr "실행 중이 아닌 앱의 아이콘 설정 삭제"
 
-#. popup.js:171
+#. popup.js:173
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] "숨겨진 아이콘 %d개"
 
-#. popup.js:266
+#. popup.js:270
 msgid "No tray icons yet"
 msgstr "트레이에 아직 아이콘이 없습니다"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not running"
 msgstr "실행 중이 아닌 앱"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not managed by Smart Tray"
 msgstr "Smart Tray에서 관리하지 않는 아이콘"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr "%s, 패널에 표시됨"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, hidden"
 msgstr "%s, 숨겨짐"
 
-#. popup.js:306 popup.js:309
+#. popup.js:343 popup.js:347
 #, javascript-format
 msgid "Forget %s"
 msgstr "%s 아이콘 설정 삭제"

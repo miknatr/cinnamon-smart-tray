@@ -9,6 +9,11 @@ mkdir -m 700 "$work/run" "$work/bin"
 ln -s /usr/bin/true "$work/bin/pkill"
 scale=${SCALE:-1}
 [[ $scale == 1 || $scale == 2 ]]
+screen="$((1280*scale))x$((800*scale))"
+if [[ ${1:-} == --wayland-mixed ]]; then
+    # Leave space for both Muffin outputs, including physical coordinates on 6.6.
+    screen=3840x1200
+fi
 old="$work/.config/cinnamon/spices/tray-overflow@electricar"
 # Cover the default data directory and a relocated Steam installation.
 data="$work/.local/share"
@@ -22,5 +27,5 @@ env -i HOME="$work" PATH="$work/bin:$PATH" LANG=C.UTF-8 SCALE="$scale" \
     XDG_DATA_HOME="$data" XDG_CURRENT_DESKTOP=X-Cinnamon XDG_SESSION_TYPE=x11 \
     GSETTINGS_BACKEND=keyfile GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1 \
     __GLX_VENDOR_LIBRARY_NAME=mesa __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
-    xvfb-run -a -s "-screen 0 $((1280*scale))x$((800*scale))x24 -nolisten tcp" \
+    xvfb-run -a -s "-screen 0 ${screen}x24 -nolisten tcp" \
     dbus-run-session -- /usr/bin/python3 -B tests/session.py "$@"

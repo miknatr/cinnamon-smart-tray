@@ -23,7 +23,7 @@ jobs:
         run: tests/pattern-check.sh
       - name: Run the reviewed Cinnamon Spices validator
         env:
-          REVISION: fe68fcb2d423d61a2bac02016e2d1bf6c013b127
+          REVISION: 409a87c960aa71861275e169dc6f6e9eccbc7258
         run: |
           curl -fsSL "https://raw.githubusercontent.com/linuxmint/cinnamon-spices-applets/$REVISION/validate-spice" -o "$RUNNER_TEMP/validate-spice"
           cd "$RUNNER_TEMP"

@@ -170,7 +170,7 @@ var TrayIcon = class TrayIcon {
 
         enableIconKeyboard(this);
         this.icon_holder = new St.Bin();
-        this.label = new St.Label({ "y-align": St.Align.END });
+        this.label = new St.Label({x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
         this.actor.add_actor(this.icon_holder);
         this.actor.add_actor(this.label);
 
@@ -222,9 +222,7 @@ var TrayIcon = class TrayIcon {
     _onPropertiesChanged(changed) {
         let props = changed.deep_unpack();
 
-        if ("IconName" in props) this._setIconName(this.proxy.icon_name);
-        if ("TooltipText" in props) this._setTooltipText(this.proxy.tooltip_text);
-        if ("Label" in props) this._setLabel(this.proxy.label);
+        if ("IconName" in props || "Label" in props || "TooltipText" in props) this._updateContent(props);
         if ("Visible" in props) {
             if (!this.isVisible && this.applet.drag.entry === this.entry) this.applet.drag.cancel();
             this.actor.visible = this.isVisible;
@@ -252,15 +250,34 @@ var TrayIcon = class TrayIcon {
         this.actor.y_expand = !this.inOverflow;
         this.actor.set_style_class_name(this.inOverflow ? "smart-tray-tile" : vertical ? "applet-box vertical" : "applet-box");
 
-        this._setIconName(this.proxy.icon_name);
-        this._setLabel(this.proxy.label);
-        this._setTooltipText(this.proxy.tooltip_text);
+        this._updateContent();
         this.actor.visible = this.isVisible;
         this.actor.queue_relayout();
     }
 
     _iconSize(type) {
         return this.inOverflow ? this.applet.overflowIconSize : this.applet.getPanelIconSize(type);
+    }
+
+    _updateContent(changes = null) {
+        let text = this.proxy.label || "";
+        let icon = this.proxy.icon_name;
+        let compact = this.inOverflow || this.actor.vertical;
+        // A text-only indicator (e.g. 15°C) must still have a visible target.
+        // Keep long values in the tooltip so they cannot resize the entire grid.
+        let fallback = !icon && (!text.trim() || (compact && !/^[^\r\n]{1,5}$/u.test(text)));
+        if (!changes || "IconName" in changes || (!icon && fallback !== this.icon_holder.visible))
+            this._setIconName(fallback ? "dialog-information-symbolic" : icon);
+        if (this.label.text !== text) {
+            this.label.set_text(text);
+            this.actor.get_accessible().accessible_description = text;
+        }
+        this.label.visible = !!text && (!compact || (!icon && !fallback));
+        let caption = compact && !icon ? text : "";
+        if (!changes || "TooltipText" in changes || this._tooltipLabel !== caption) {
+            this._tooltipLabel = caption;
+            this._setTooltipText(this.proxy.tooltip_text);
+        }
     }
 
     _setIconName(iconName) {
@@ -273,7 +290,7 @@ var TrayIcon = class TrayIcon {
 
         let type = iconName.match(/symbolic/) ? St.IconType.SYMBOLIC : St.IconType.FULLCOLOR;
         let size = this._iconSize(type);
-        if (this.proxy.icon_size !== size) this.proxy.icon_size = size;
+        if (this.proxy.icon_name && this.proxy.icon_size !== size) this.proxy.icon_size = size;
 
         let isFile = iconName.includes("/");
         if (isFile && type !== St.IconType.SYMBOLIC) {
@@ -302,25 +319,22 @@ var TrayIcon = class TrayIcon {
     }
 
     _setTooltipText(text) {
-        this._tooltip.preventShow = !text;
+        text = text || "";
+        let label = this._tooltipLabel;
+        let prefix = label && label !== text ? label + (text ? "\n" : "") : "";
+        this._tooltip.preventShow = !text && !prefix;
         // Some clients use literal angle brackets (e.g. CopyQ's image
         // placeholder). Avoid feeding invalid markup to ClutterText.
         try {
-            Pango.parse_markup(text || "", -1, "");
-            this._tooltip.set_markup(text || "");
+            Pango.parse_markup(text, -1, "");
+            this._tooltip.set_markup(GLib.markup_escape_text(prefix, -1) + text);
         } catch (e) {
-            this._tooltip.set_text(text || "");
+            this._tooltip.set_text(prefix + text);
         }
         if (this._tooltip.visible) {
             this._tooltip.hide();
             this._tooltip.show();
         }
-    }
-
-    _setLabel(text) {
-        this.label.set_text(text || "");
-        let horizontal = this.applet.orientation == St.Side.TOP || this.applet.orientation == St.Side.BOTTOM;
-        this.label.visible = !this.inOverflow && horizontal && !!text;
     }
 
     _positionInfo() {

@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 21:26+0200\n"
+"POT-Creation-Date: 2026-12-28 00:42+0200\n"
 "PO-Revision-Date: 2026-12-27 23:12+0200\n"
 "Last-Translator: Smart Tray contributors\n"
 "Language-Team: Portuguese\n"
@@ -61,36 +61,36 @@ msgstr "Ocultar todos"
 msgid "Forget inactive apps"
 msgstr "Esquecer aplicações inativas"
 
-#. popup.js:171
+#. popup.js:173
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] "%d ícone oculto"
 msgstr[1] "%d ícones ocultos"
 
-#. popup.js:266
+#. popup.js:270
 msgid "No tray icons yet"
 msgstr "Ainda não há ícones na bandeja"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not running"
 msgstr "Aplicações paradas"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not managed by Smart Tray"
 msgstr "Ícones não geridos pelo Smart Tray"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr "%s, visível no painel"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, hidden"
 msgstr "%s, oculto"
 
-#. popup.js:306 popup.js:309
+#. popup.js:343 popup.js:347
 #, javascript-format
 msgid "Forget %s"
 msgstr "Esquecer %s"

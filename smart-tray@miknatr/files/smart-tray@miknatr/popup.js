@@ -167,7 +167,9 @@ var TrayPopup = class TrayPopup {
         });
         this.gridScroll.visible = icons.length > 0;
         this.empty.visible = icons.length === 0;
-        if (this.menu.isOpen) this._sizePage();
+        // The editor has its own fixed header. Hiding its scroll view to
+        // measure it while a switch has focus would dismiss the whole menu.
+        if (this.menu.isOpen && this.home.visible) this._sizePage();
         let count = ngettext("%d hidden icon", "%d hidden icons", icons.length).format(icons.length);
         a._chevronTooltip.set_text(count);
         a._chevron.accessible_name = count;
@@ -203,9 +205,9 @@ var TrayPopup = class TrayPopup {
 
     _forgetInactive(id = null) {
         // The app or its tray may have changed since the menu opened.
-        for (let app of this.apps()) {
-            if (app.group === INACTIVE && (id === null || app.id === id)) this.applet._forgetId(app.id);
-        }
+        let ids = this.apps().filter(app => app.group === INACTIVE && (id === null || app.id === id))
+            .map(app => app.id);
+        this.applet._forgetIds(ids);
         this.refresh();
     }
 
@@ -251,18 +253,20 @@ var TrayPopup = class TrayPopup {
 
     _fill() {
         let apps = this.apps();
-        // Keep the focus and scroll position stable while switches move
-        // icons between the panel and the grid.
-        let key = JSON.stringify(apps.map(app =>
-            [app.id, app.name, app.group, app.entry?.key, app.entry?.proxy?.icon_name]));
+        // Artwork and visibility can change often. Update them in place
+        // without disturbing keyboard focus or the current scroll position.
+        let key = JSON.stringify(apps.map(app => [app.id, app.name, app.group]));
         if (key === this._key) {
-            for (let update of this._switches) update();
+            this._rows.forEach((item, i) => item.update(apps[i]));
             return;
         }
         this._key = key;
-        if (this.menu.isOpen) this.menu.actor.grab_key_focus();
+        let focus = global.stage.key_focus;
+        let index = focus && this._rows ? this._rows.findIndex(item => item.row.contains(focus)) : -1;
+        let previous = this._rows?.[index];
+        if (previous) this.menu.actor.grab_key_focus();
         this.list.destroy_all_children();
-        this._switches = [];
+        this._rows = [];
         if (!apps.length) this.list.add_actor(label(_("No tray icons yet")));
         let group = ACTIVE;
         for (let app of apps) {
@@ -272,7 +276,17 @@ var TrayPopup = class TrayPopup {
                 section.style_class = "smart-tray-note";
                 this.list.add_actor(section);
             }
-            this.list.add_actor(this._row(app));
+            let item = this._row(app);
+            this._rows.push(item);
+            this.list.add_actor(item.row);
+        }
+        if (previous && this._rows.length) {
+            // After forgetting an app, focus a nearby switch so another
+            // Enter cannot delete the next preference by accident.
+            let match = this._rows.find(item => item.id === previous.id);
+            let next = match || this._rows[Math.min(index, this._rows.length - 1)];
+            let control = match?.forget && focus === previous.forget ? match.forget : next.toggle;
+            control.grab_key_focus();
         }
     }
 
@@ -280,6 +294,7 @@ var TrayPopup = class TrayPopup {
         let a = this.applet;
         let row = new St.BoxLayout();
         let content = new St.BoxLayout({style_class: "smart-tray-bar"});
+        let iconName = app.entry?.proxy?.icon_name;
         let icon = preview(app);
         if (!app.entry) icon.opacity = 140;
         content.add_actor(icon);
@@ -288,28 +303,51 @@ var TrayPopup = class TrayPopup {
             child: new St.Widget({style_class: "smart-tray-knob"})});
         content.add_actor(track);
 
-        let toggle = button(app.name, content, "smart-tray-row", () => {
-            a._setHidden(app.id, !a._isHidden(app.id));
-            update();
+        let {id, name} = app;
+        let toggle = button(name, content, "smart-tray-row", () => {
+            a._setHidden(id, !a._isHidden(id));
+            updateSwitch();
         });
         toggle.x_expand = true;
-        let update = () => {
-            let shown = !a._isHidden(app.id);
+        let updateSwitch = () => {
+            let shown = !a._isHidden(id);
             track.set_alignment(shown ? St.Align.END : St.Align.START, St.Align.MIDDLE);
             track.change_style_pseudo_class("checked", shown);
-            toggle.accessible_name = (shown ? _("%s, shown on panel") : _("%s, hidden")).format(app.name);
+            toggle.accessible_name = (shown ? _("%s, shown on panel") : _("%s, hidden")).format(name);
         };
-        update();
-        this._switches.push(update);
+        updateSwitch();
+        let update = current => {
+            updateSwitch();
+            let nextName = current.entry?.proxy?.icon_name;
+            if (nextName === iconName) return;
+            iconName = nextName;
+            let replacement = preview(current);
+            content.replace_child(icon, replacement);
+            icon.destroy();
+            icon = replacement;
+        };
+
+        // A focus style change can invalidate row.y. Use the allocated bounds
+        // and scroll only as far as necessary to expose the entire row.
+        let reveal = () => {
+            let adjustment = this.scroll.get_vscroll_bar().get_adjustment();
+            let box = row.get_allocation_box();
+            if (box.y1 < adjustment.value) adjustment.value = box.y1;
+            else if (box.y2 > adjustment.value + adjustment.page_size)
+                adjustment.value = box.y2 - adjustment.page_size;
+        };
+        toggle.connect("key-focus-in", reveal);
         row.add_actor(toggle);
+        let forget = null;
         if (app.group === INACTIVE) {
-            let forget = button(_("Forget %s").format(app.name), glyph("window-close", 14), "smart-tray-forget",
-                () => this._forgetInactive(app.id));
+            forget = button(_("Forget %s").format(name), glyph("window-close", 14), "smart-tray-forget",
+                () => this._forgetInactive(id));
+            forget.connect("key-focus-in", reveal);
             // TooltipBase already disposes itself when its actor is destroyed.
-            new Tooltips.Tooltip(forget, _("Forget %s").format(app.name));
+            new Tooltips.Tooltip(forget, _("Forget %s").format(name));
             row.add_actor(forget);
         }
-        return row;
+        return {id, row, toggle, forget, update};
     }
 
     destroy() {

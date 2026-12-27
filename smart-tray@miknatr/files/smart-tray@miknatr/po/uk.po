@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 21:26+0200\n"
+"POT-Creation-Date: 2026-12-28 00:42+0200\n"
 "PO-Revision-Date: 2026-12-27 23:18+0200\n"
 "Last-Translator: Smart Tray contributors\n"
 "Language-Team: Ukrainian\n"
@@ -62,7 +62,7 @@ msgstr "Приховати всі"
 msgid "Forget inactive apps"
 msgstr "Забути неактивні програми"
 
-#. popup.js:171
+#. popup.js:173
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
@@ -70,29 +70,29 @@ msgstr[0] "%d прихована піктограма"
 msgstr[1] "%d приховані піктограми"
 msgstr[2] "%d прихованих піктограм"
 
-#. popup.js:266
+#. popup.js:270
 msgid "No tray icons yet"
 msgstr "На таці ще немає піктограм"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not running"
 msgstr "Не запущено"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not managed by Smart Tray"
 msgstr "Піктограми поза Smart Tray"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr "%s, піктограма на панелі"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, hidden"
 msgstr "%s, піктограму приховано"
 
-#. popup.js:306 popup.js:309
+#. popup.js:343 popup.js:347
 #, javascript-format
 msgid "Forget %s"
 msgstr "Забути «%s»"

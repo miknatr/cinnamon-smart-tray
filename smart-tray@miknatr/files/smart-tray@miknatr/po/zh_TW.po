@@ -6,7 +6,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 21:26+0200\n"
+"POT-Creation-Date: 2026-12-28 00:42+0200\n"
 "PO-Revision-Date: 2026-12-27 23:15+0200\n"
 "Last-Translator: Smart Tray contributors\n"
 "Language-Team: Traditional Chinese\n"
@@ -61,35 +61,35 @@ msgstr "全部隱藏"
 msgid "Forget inactive apps"
 msgstr "清除未執行應用程式的圖示設定"
 
-#. popup.js:171
+#. popup.js:173
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] "已隱藏 %d 個圖示"
 
-#. popup.js:266
+#. popup.js:270
 msgid "No tray icons yet"
 msgstr "系統匣中尚無圖示"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not running"
 msgstr "未執行"
 
-#. popup.js:271
+#. popup.js:275
 msgid "Not managed by Smart Tray"
 msgstr "不由 Smart Tray 管理"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr "%s，已顯示於面板"
 
-#. popup.js:300
+#. popup.js:316
 #, javascript-format
 msgid "%s, hidden"
 msgstr "%s，已隱藏"
 
-#. popup.js:306 popup.js:309
+#. popup.js:343 popup.js:347
 #, javascript-format
 msgid "Forget %s"
 msgstr "清除「%s」的圖示設定"

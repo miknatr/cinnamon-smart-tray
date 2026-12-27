@@ -1,12 +1,12 @@
 # Smart Tray
 
-Keep frequently used apps on the panel and tuck the rest behind one arrow. Hidden icons stay hidden when their artwork or status changes. You can still click, right-click, double-click and scroll on them if the app supports those actions.
+Keep frequently used apps on the panel and tuck the rest behind one arrow. Drag icons into your preferred order. Smart Tray remembers their positions when apps restart. Hidden icons stay hidden when their artwork or status changes. You can still click, right-click, double-click and scroll on them if the app supports those actions.
 
 ## Set up the panel
 
-Open **Applets**. Remove **System Tray**, **XApp Status Applet** and **Tray Overflow** from the panel if present, then add **Smart Tray**. A second tray can take ownership of some icons. To switch back, remove Smart Tray and restore the two Cinnamon applets, or use Tray Overflow alongside System Tray on X11.
+Smart Tray requires **Cinnamon 6.6 or later**. Open **Applets**. Remove **System Tray**, **XApp Status Applet** and **Tray Overflow** from the panel if present, then add **Smart Tray**. A second tray can take ownership of some icons. To switch back, remove Smart Tray and restore the two Cinnamon applets, or use Tray Overflow alongside System Tray on X11.
 
-Smart Tray handles XApp status icons and, on X11, legacy XEmbed icons including Wine and Proton clients. The X11 tray is disabled on Wayland. Tested with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2×. A nested Wayland session was used to check XApp clicks, dragging, visibility and reloads.
+Smart Tray handles XApp status icons and, on X11, legacy XEmbed icons including Wine and Proton clients. The X11 tray is disabled on Wayland. Tests covered Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× and nested Wayland with virtual 1× and 2× displays.
 
 ## Organize your icons
 
@@ -18,7 +18,9 @@ Smart Tray handles XApp status icons and, on X11, legacy XEmbed icons including 
 
 For example, start with icons A, B and C in that order. Close B, drag A onto C, then reopen B. The order is now C, B, A.
 
-Short menus fit their contents. Long lists and grids scroll within three quarters of the monitor height.
+Short menus fit their contents. Long lists and grids scroll within three quarters of the monitor height. In **Manage icons**, the focused row stays in view. After you forget an app, focus moves to a nearby visibility switch.
+
+Text-only indicators such as **15°C** appear directly in the grid and on vertical panels. For values longer than five characters or spanning multiple lines, hover over the information icon to read the full text.
 
 With the popup open, press **Tab** to focus the first hidden icon. Use **Tab**, **Shift+Tab** or the arrow keys to move. **F6** switches between the popup and the panel. **Enter** (including keypad Enter) or **Space** activates the focused icon like a left-click. **Esc** closes the popup.
 

@@ -21,6 +21,7 @@ assert not any(p.is_symlink() for p in package.rglob("*"))
 assert json.loads((package / "info.json").read_text())["author"] == "miknatr"
 metadata = json.loads((src / "metadata.json").read_text())
 assert metadata["uuid"] == uuid and metadata["name"] == "Smart Tray"
+assert metadata["cinnamon-version"] == ["6.6"]
 assert metadata["max-instances"] == 1
 schema = json.loads((src / "settings-schema.json").read_text())
 colors = schema["icon-color-mode"]
