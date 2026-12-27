@@ -1,0 +1,68 @@
+# Development and review
+
+The applet has one runtime source tree in [smart-tray@pl/files/smart-tray@pl](smart-tray@pl/files/smart-tray@pl). Only the outer [smart-tray@pl](smart-tray@pl) folder goes to Cinnamon Spices. Keep the installer, tests, CI and artwork sources at repository level.
+
+## Run the checks
+
+Use Bash, Node.js, Python 3 with Pillow, gettext and ShellCheck for the fast checks. Node only parses the JavaScript. Cinnamon runs it with CJS.
+
+```sh
+shellcheck install.sh tests/*.sh
+tests/check.sh
+```
+
+The CI workflow runs these checks and verifies the checksum of a pinned upstream validator before running it. Run the desktop tests separately on a Cinnamon installation. On Mint 22.3 they use Xvfb, xauth, xdotool, dbus-run-session, Mesa software rendering, Python 3 with PyGObject, GTK 3 and XApp introspection, and the Mint-Y-Dark-Aqua theme.
+
+```sh
+tests/smart-tray.sh
+SCALE=2 tests/smart-tray.sh
+```
+
+The shell wrapper clears the inherited session environment, creates a temporary home, runtime and XDG directories, selects the keyfile settings backend and starts Xvfb with a private session bus. All installer calls, including reloads, run inside that session. The wrapper also shadows the `pkill` command Cinnamon normally uses for an old indicator service. The Python driver controls only the nested Cinnamon instance through its session bus. Use the wrapper for all runs.
+
+The desktop tests exercise migration, repeated installs, stock tray coexistence and switching, XApp and XEmbed input, a real GTK menu, hover, tooltip markup, double-clicking, swaps, pinning, inactive slots, changing names and artwork, temporary IDs, bulk actions, short and scrolling menus, panel orientation and interrupted drags. A test notifier on the private bus supplies a bogus PID in its title. The applet must recognize the actual bus owner instead. The Steam case uses a GTK status icon with a Steam window class and an empty Battle.net directory in a synthetic prefix. It does not start Steam, Wine, Proton or Battle.net.
+
+## Assets and translations
+
+Run `SCALE=2 tests/smart-tray.sh --screenshot` with Python Cairo installed to replace the screenshot. The driver draws a plain desktop backdrop, creates synthetic XApp clients with original glyphs and captures the lower-right corner of the Xvfb root window. Inspect the English UI and PNG metadata before committing. The applet icon comes from [artwork/icon.svg](artwork/icon.svg). Render it with the system SVG loader.
+
+```sh
+/usr/bin/python3 - <<'PY'
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+icon = GdkPixbuf.Pixbuf.new_from_file("artwork/icon.svg")
+icon.savev("smart-tray@pl/files/smart-tray@pl/icon.png", "png", [], [])
+PY
+```
+
+Use the UUID gettext domain, complete strings and `ngettext` for plurals. The upstream tool extracts metadata and settings as well as JavaScript. Regenerate the template from the standalone repository root using a separate upstream checkout. Install Cinnamon’s `cinnamon-xlet-makepot`, Python polib and gettext first.
+
+```sh
+upstream=$(mktemp -d)
+git clone --depth 1 --filter=blob:none --sparse https://github.com/linuxmint/cinnamon-spices-applets.git "$upstream"
+git -C "$upstream" sparse-checkout set .github
+"$upstream/cinnamon-spices-makepot" smart-tray@pl
+git diff -- smart-tray@pl/files/smart-tray@pl/po
+cp -R smart-tray@pl "$upstream/"
+(cd "$upstream" && ./validate-spice smart-tray@pl)
+```
+
+Check the full upstream tree with `git -C "$upstream" ls-tree --name-only HEAD` before proposing a new UUID. A sparse working directory alone is insufficient. The review used [Spices revision fe68fcb](https://github.com/linuxmint/cinnamon-spices-applets/tree/fe68fcb2d423d61a2bac02016e2d1bf6c013b127). No existing applet used `smart-tray@pl`.
+
+## Manual review notes
+
+- **Submission rules.** Follow the [project structure](https://github.com/linuxmint/cinnamon-spices-applets/blob/master/README.md) and [contribution guide](https://github.com/linuxmint/cinnamon-spices-applets/blob/master/.github/CONTRIBUTING.md). Use one applet per change and prefix both the commit and pull request titles with `Smart Tray: `. The runtime is self-contained. There are no downloads, shell commands, compiled translations, background updater or external installation links in the submission.
+- **Validator.** The [official script](https://github.com/linuxmint/cinnamon-spices-applets/blob/master/validate-spice) checks required files, the author field, the single folder under `files/`, ASCII metadata, the matching UUID, forbidden fields, a square icon and translation layout and syntax. It requires a screenshot. The 128 × 128 icon and 632 × 450 screenshot are project choices. Inspect assets, behavior and identifier uniqueness separately.
+- **State and identification.** Runtime writes go through Cinnamon AppletSettings. For registered StatusNotifierItems matching an icon, the session bus supplies the PID. Async reads use the Linux cgroup, executable basename and, for launchers, short process name. No command lines, environments, process-root files or PID suffixes from titles are used. Missing information falls back to native names or temporary IDs. Flatpak recognition depends on identifying the scope in the cgroup. Some generic launchers may need their visibility set again. The only Steam checks are directory metadata queries under the standard per-user Steam roots for the matching numeric shortcut.
+- **Lifecycle.** Following the [review guidance](https://github.com/linuxmint/cinnamon-spices-applets/blob/master/.github/copilot-instructions.md), external signals are tracked or explicitly disconnected. Removal cancels pending D-Bus and file work, timers and grabs. Entry identity and sequence checks reject late results. Cinnamon’s texture loader uses a handle check so stale results cannot replace a newer icon or access a destroyed holder.
+- **Desktop integration.** XEmbed depends on Cinnamon’s status icon dispatcher and the stock tray’s `global.trayReloading` flag. Cinnamon retains the X11 selection across applet changes. The flag tells System Tray to reuse that manager, including when its addition precedes Smart Tray’s settings callback. App menus rely on the popup manager’s private `_ungrab` and `_grab` methods. If unavailable, Smart Tray closes the popup. These interfaces merit retesting on new Cinnamon versions. No Cinnamon handlers, prototypes or keybindings are replaced.
+- **Human checks before submission.** Review the complete applet, image and attribution. Repeat input and menu checks with real applications, including Battle.net via Steam and Proton at 2×, and check XApp behavior under Wayland. Check other themes, monitor configurations and Cinnamon versions before expanding compatibility claims. Refresh upstream guidance and run the current validator again.
+
+## Provenance
+
+The original visibility model, XApp handling, app lookup, options and popup menu handoff derive from [Tray Overflow v2.1](https://github.com/electricar/tray-overflow/tree/v2.1) by electricar, commit `f9e7838ca12ed8968da3b6c8f996a81b798649a2`. Its source declares GPL-2.0-or-later. The license text matches the bundled copy. The original copyright notices remain in the derived modules.
+
+The XApp renderer, recorder indicator and event handling follow Cinnamon’s [XApp Status Applet](https://github.com/linuxmint/cinnamon/tree/8e123101a08df2dffbc07ecc3503d09f8836f46f/files/usr/share/cinnamon/applets/xapp-status@cinnamon.org). The X11 dispatcher, icon ownership and forwarding follow [System Tray](https://github.com/linuxmint/cinnamon/tree/8e123101a08df2dffbc07ecc3503d09f8836f46f/files/usr/share/cinnamon/applets/systray@cinnamon.org). Cinnamon’s [copyright file](https://github.com/linuxmint/cinnamon/blob/8e123101a08df2dffbc07ecc3503d09f8836f46f/debian/copyright) lists GPL-2+ for these files.
+
+The Smart Tray icon, synthetic app artwork and test backdrop are original. The screenshot shows Cinnamon using the installed Mint-Y-Dark-Aqua theme. The package uses the desktop’s symbolic icons at runtime and bundles no third-party theme or icon files.
