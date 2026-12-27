@@ -11,8 +11,14 @@ const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
 const Gtk = imports.gi.Gtk;
 const XApp = imports.gi.XApp;
+const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 const Pango = imports.gi.Pango;
+
+// Cinnamon 6.6 scales file textures internally. From 6.8 the caller
+// requests pixels and sizes the resulting actor in stage coordinates.
+const [major, minor] = imports.misc.config.PACKAGE_VERSION.split(".").map(Number);
+const FILE_SIZE_IN_PIXELS = major > 6 || (major === 6 && minor >= 8);
 
 /* ------------------------------------------------------------------------
  * Screen recording indicator (as in the stock tray applet)
@@ -127,6 +133,12 @@ var TrayIcon = class TrayIcon {
         this.actor.connect("button-release-event", (_, e) => this._onButtonRelease(e));
         this.actor.connect("scroll-event", (a, e) => this._onScroll(a, e));
         this.actor.connect("enter-event", () => { this._tooltip.preventShow = false; });
+        if (FILE_SIZE_IN_PIXELS) {
+            this.actor.connect("resource-scale-changed", () => {
+                if (this._fileScale && this._fileScale !== this.actor.get_resource_scale())
+                    this._setIconName(this.proxy.icon_name);
+            });
+        }
 
         this._propsId = this.proxy.connect("g-properties-changed", (p, changed) => this._onPropertiesChanged(changed));
 
@@ -188,6 +200,7 @@ var TrayIcon = class TrayIcon {
 
     _setIconName(iconName) {
         this._loaderHandle = null;
+        this._fileScale = null;
         if (!iconName) {
             this.icon_holder.hide();
             return;
@@ -197,22 +210,29 @@ var TrayIcon = class TrayIcon {
         let size = this._iconSize(type);
         if (this.proxy.icon_size !== size) this.proxy.icon_size = size;
 
-        // Symbolic icons are assumed to be square and suitable for an St.Icon.
-        if (iconName.includes("/") && type != St.IconType.SYMBOLIC) {
+        let isFile = iconName.includes("/");
+        if (isFile && type !== St.IconType.SYMBOLIC) {
+            let scale = FILE_SIZE_IN_PIXELS ? this.actor.get_resource_scale() : 1;
+            this._fileScale = scale;
+            let pixels = FILE_SIZE_IN_PIXELS ? Math.round(size * global.ui_scale * scale) : size;
             this._loaderHandle = St.TextureCache.get_default().load_image_from_file_async(
                 iconName,
                 // In a horizontal panel the image may be wider than tall.
-                (this.actor.vertical || this.inOverflow) ? size : -1,
-                size,
+                (this.actor.vertical || this.inOverflow) ? pixels : -1,
+                pixels,
                 (cache, handle, actor) => {
                     if (handle !== this._loaderHandle) return;   // a newer icon is on its way
+                    this._loaderHandle = null;
+                    if (scale !== 1) actor.set_size(actor.width / scale, actor.height / scale);
                     this.icon_holder.child = actor;
                     this.icon_holder.show();
                 });
             return;
         }
 
-        this.icon_holder.child = new St.Icon({ icon_type: type, icon_size: size, icon_name: iconName });
+        let source = isFile ? {gicon: new Gio.FileIcon({file: Gio.File.new_for_path(iconName)})}
+                            : {icon_name: iconName};
+        this.icon_holder.child = new St.Icon({icon_type: type, icon_size: size, ...source});
         this.icon_holder.show();
     }
 
@@ -338,6 +358,7 @@ var TrayIcon = class TrayIcon {
             this._propsId = 0;
         }
         this._loaderHandle = null;
+        this._fileScale = null;
         this._tooltip.destroy();
         this.actor.destroy();
     }

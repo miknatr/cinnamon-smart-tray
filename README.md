@@ -71,9 +71,9 @@ An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any 
 
 ## Compatibility and troubleshooting
 
-- **Tested** on Linux Mint 22.3, Cinnamon 6.6.9, X11 at 1× and 2× in Xvfb. The test simulates a Steam shortcut, Proton prefix and XEmbed client. Real Battle.net and Wayland have not been verified. XEmbed is disabled on Wayland.
+- **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. A nested Wayland test covers XApp icons, visibility and reloads with XEmbed disabled. Native Wayland pointer input and mixed-scale monitors still need testing.
 - **Missing or duplicate icons** can indicate competing trays. Smart Tray yields XEmbed to System Tray and XApp icons to XApp Status Applet or Tray Overflow when configured together. Cinnamon may also dedicate an icon to a separate network or sound applet. After switching, restart the affected app if it hasn’t registered again.
-- **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the standard native and Flatpak Steam locations for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID.
+- **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the user's XDG data directory and standard Steam and Flatpak paths for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID. The automated test uses a simulated shortcut and prefix. Real Battle.net still needs verification.
 - **Unnamed icons** may be waiting for a stable name. Restricted process information, shared launchers or changing titles can make recognition across restarts unreliable. Temporary IDs are kept in memory. Use **Manage icons** to forget stale IDs after closing the app.
 - **Diagnostics** are off by default. Enable them under **Configure** and inspect Looking Glass. Smart Tray’s own diagnostics omit names, paths and IDs. Other desktop components may log them. Review logs before sharing.
 

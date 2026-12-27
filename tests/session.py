@@ -46,8 +46,8 @@ def evaluate(expr):
     return json.loads(value) if value else None
 
 
-def wait(check):
-    deadline = time.monotonic() + 6
+def wait(check, timeout=6):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         while Gtk.events_pending():
             Gtk.main_iteration_do(False)
@@ -81,17 +81,36 @@ def panel_icon(index):
     return f"a.ordered(false)[{index}].icon.actor"
 
 
+def check_file_icon(icon):
+    # The tile can have the correct size even when the image is half-size.
+    wait(lambda: evaluate(f"!!{icon}.icon_holder.child?.mapped && {icon}.icon_holder.child.height > 0"))
+    width, height, size = evaluate(f"((i) => [i.icon_holder.child.width, i.icon_holder.child.height, "
+                                   f"i.proxy.icon_size])({icon})")
+    assert width == height == size * scale, (width, height, size, scale)
+
+
 def menu_size(scroll="scroll"):
     return evaluate("((adj) => [a.menu.actor.height, adj.upper, adj.page_size])"
                     f"(a.popup.{scroll}.get_vscroll_bar().get_adjustment())")
 
 
+def wait_for_save():
+    # Cinnamon 6.8 batches changes and replaces the file asynchronously.
+    # Compare the full profile, including the three per-app lists.
+    wait(lambda: json.loads(config.read_bytes()) == evaluate("a.settings.settingsData"))
+
+
 def reinstall():
+    wait_for_save()
     before = config.read_bytes()
-    evaluate("a.testInstance = true")
+    # A new applet instance alone is insufficient. A cached drag module
+    # would keep the previous implementation after an in-place upgrade.
+    evaluate("a.testInstance = a.drag.constructor.testModule = true")
     subprocess.run(["./install.sh", "--migrate", "--reload"], check=True)
     wait(lambda: evaluate("!!a && !a.testInstance && !a._removed"))
+    assert evaluate("!a.drag.constructor.testModule")
     wait(lambda: evaluate("a.ordered(true).length + a.ordered(false).length >= 2"))
+    wait_for_save()
     assert config.read_bytes() == before and old.read_bytes() == original
 
 
@@ -103,6 +122,33 @@ def start_drag(actor):
     move_to(actor)
     subprocess.run(["xdotool", "mousedown", "1", "mousemove", *centre("global.stage")], check=True)
     wait(lambda: evaluate("!!a.drag.clone"))
+
+
+def hold_legacy(button):
+    before = len(legacy_buttons)
+    move_to("legacy.icon.actor")
+    subprocess.run(["xdotool", "mousedown", str(button)], check=True)
+    wait(lambda: evaluate("a.drag.entry === legacy && a.drag.device.get_grabbed_actor() === legacy.icon.actor"))
+    assert not evaluate("!!a.drag.clone || !!a._handoff")
+    assert len(legacy_buttons) == before and not legacy_menu.get_mapped()
+    return before
+
+
+def release(button):
+    subprocess.run(["xdotool", "mouseup", str(button)], check=True)
+    wait(lambda: not evaluate("a.drag.active"))
+
+
+def check_legacy_menu(in_popup):
+    before = hold_legacy(3)
+    release(3)
+    wait(lambda: legacy_menu.get_mapped() and len(legacy_buttons) >= before + 2)
+    assert legacy_buttons[before:] == [("press", 3), ("release", 3)], legacy_buttons
+    if in_popup:
+        wait(lambda: evaluate("a._handoff?.menuSeen"))
+    subprocess.run(["xdotool", "key", "Escape"], check=True)
+    wait(lambda: not legacy_menu.get_mapped() and evaluate("!a._handoff"))
+    assert evaluate("!a.menu.isOpen || a.menuManager.grabbed")
 
 
 def register_notifier(title):
@@ -128,15 +174,66 @@ def register_notifier(title):
                                    Gio.BusNameOwnerFlags.NONE, None, None)
 
 
+def start_shell():
+    backend = ["--wayland", "--nested", "--no-x11"] if wayland else ["--x11"]
+    return subprocess.Popen(["cinnamon", *backend, "--sm-disable"], stdout=log.open("a"), stderr=subprocess.STDOUT)
+
+
+def wait_for_desktop(offset=0):
+    # Cinnamon claims its bus name before Eval is ready.
+    wait(lambda: b"Loaded applet smart-tray@miknatr" in log.read_bytes()[offset:], timeout=10)
+    wait(lambda: evaluate("!!a"))
+    wait(lambda: evaluate("imports.ui.main.runState === imports.ui.main.RunState.RUNNING"), timeout=10)
+    assert evaluate("global.ui_scale") == scale
+
+
+def check_log():
+    errors = ["JS ERROR", "St:ERROR", "Cjs-CRITICAL", "Clutter-CRITICAL", "Gjs-CRITICAL",
+              "St-CRITICAL", "na_tray_manager_manage_screen: assertion", "Unknown tag 'IMAGE'"]
+    text = log.read_text()
+    for error in errors:
+        assert error not in text, error
+
+
+def check_wayland():
+    # Xvfb hosts the nested compositor. XApp communicates over the private
+    # session bus, so this test needs neither Xwayland nor simulated input.
+    assert evaluate("imports.gi.Meta.is_wayland_compositor() && !a.dispatcher && a._legacy.size === 0")
+    icons = []
+    for name in ["test-icon", "new-item"]:
+        icon = XApp.StatusIcon.new()
+        icon.set_name(name)
+        icon.set_icon_name("folder")
+        icon.set_visible(True)
+        icons.append(icon)
+    wait(lambda: order(True) == ["test-icon"] and order() == ["new-item"])
+    evaluate("a.menu.open(false)")
+    wait(lambda: evaluate("a.popup.home.visible && a.menu.isOpen"))
+    evaluate("a.popup._page(true)")
+    wait(lambda: evaluate("a.popup.editor.visible"))
+    evaluate("a.setAllHidden(false)")
+    wait(lambda: len(order()) == 2)
+    evaluate("a.closeOverflow()")
+    evaluate("a._setHidden('new-item', true)")
+    wait(lambda: order(True) == ["new-item"])
+    icons[1].set_icon_name("user-home")
+    wait(lambda: evaluate("a.ordered(true)[0]?.icon.proxy.icon_name === 'user-home'"))
+    reinstall()
+    wait(lambda: order() == ["test-icon"] and order(True) == ["new-item"])
+    assert evaluate("!a.dispatcher && a._legacy.size === 0")
+    check_log()
+    print("PASS: nested Wayland, XApp icons, visibility, management, artwork, reload, XEmbed disabled")
+
+
+wayland = sys.argv[1:] == ["--wayland"]
 fake_name = "org.kde.StatusNotifierItem-99999999-1"
 register_notifier(fake_name)
-shell = subprocess.Popen(["cinnamon", "--x11", "--sm-disable"], stdout=log.open("w"), stderr=subprocess.STDOUT)
+shell = start_shell()
 try:
-    wait(lambda: bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-         "NameHasOwner", GLib.Variant("(s)", ["org.Cinnamon"]), None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0])
-    wait(lambda: "Loaded applet smart-tray@miknatr" in log.read_text())
-    wait(lambda: evaluate("!!a"))
-    assert evaluate("global.ui_scale") == scale
+    wait_for_desktop()
+    if wayland:
+        check_wayland()
+        sys.exit(0)
     if sys.argv[1:] == ["--screenshot"]:
         from screenshot import capture
         capture(evaluate, wait, scale)
@@ -144,12 +241,21 @@ try:
     GLib.set_prgname("steam_app_1234")
     Gdk.set_program_class("steam_app_1234")
     legacy = Gtk.StatusIcon.new_from_icon_name("applications-games")
+    legacy_buttons = []
+    legacy.connect("button-press-event", lambda _, e: legacy_buttons.append(("press", e.button)))
+    legacy.connect("button-release-event", lambda _, e: legacy_buttons.append(("release", e.button)))
+    legacy_menu = Gtk.Menu()
+    legacy_menu.append(Gtk.MenuItem(label="Open test game"))
+    # GTK routes the second half of a right click to the newly opened menu.
+    legacy_menu.connect("button-release-event", lambda _, e: legacy_buttons.append(("release", e.button)))
+    legacy_menu.show_all()
+    legacy.connect("popup-menu", lambda *_: legacy_menu.popup_at_pointer(Gtk.get_current_event()))
     legacy.connect("activate", lambda *_: events.append("click"))
-    legacy.connect("popup-menu", lambda *_: events.append("menu"))
     legacy.connect("scroll-event", lambda *_: events.append("scroll"))
     native = XApp.StatusIcon.new()
     native.set_name("test-icon")
-    native.set_icon_name("folder")
+    file_icon = str(Path("smart-tray@miknatr/files/smart-tray@miknatr/icon.png").resolve())
+    native.set_icon_name(file_icon)
     native.set_tooltip_text("CopyQ <IMAGE>")
     native.set_visible(True)
     native.connect("button-release-event", lambda *_: events.append("xapp"))
@@ -157,7 +263,12 @@ try:
     native.connect("scroll-event", lambda *_: scrolls.append(1))
     wait(lambda: evaluate("legacy?.name === 'Battle.net' && a.ordered(true).length === 1"))
     assert evaluate("legacy.icon.inOverflow") is False
-    time.sleep(1.3)  # Let Cinnamon finish animating the panel into place.
+    wait(lambda: evaluate("legacy.icon.actor.mapped && legacy.icon.actor.width > 0"))
+    check_legacy_menu(in_popup=False)
+    before_middle = hold_legacy(2)
+    release(2)
+    wait(lambda: len(legacy_buttons) >= before_middle + 2)
+    assert legacy_buttons[before_middle:] == [("press", 2), ("release", 2)], legacy_buttons
     click("legacy.icon.actor")
     wait(lambda: "click" in events)
     time.sleep(.45)
@@ -165,6 +276,7 @@ try:
     time.sleep(.25)
     hidden = "a.ordered(true)[0].icon"
     assert evaluate(f"{hidden}.actor.height") >= 22 * scale
+    check_file_icon(hidden)
     move_to(hidden + ".actor")
     wait(lambda: evaluate(f"{hidden}._tooltip.visible"))
     click(hidden + ".actor", 4)
@@ -214,12 +326,23 @@ try:
     assert events == ["click", "xapp"]
     click("legacy.icon.actor", 4)
     wait(lambda: "scroll" in events)
-    click("legacy.icon.actor", 3)
-    wait(lambda: "menu" in events)
+    # Leaving the icon with a secondary button held never starts a drag.
+    # Escape cancels the pending click before the physical button is released.
+    before = hold_legacy(3)
+    move_to("global.stage")
+    assert not evaluate("!!a.drag.clone")
+    subprocess.run(["xdotool", "key", "Escape"], check=True)
+    wait(lambda: evaluate("!a.menu.isOpen && !a.drag.active"))
+    release(3)
+    assert len(legacy_buttons) == before and not legacy_menu.get_mapped()
+    evaluate("a.menu.open(false)")
+    wait(lambda: evaluate("legacy.icon.actor.mapped"))
+    check_legacy_menu(in_popup=True)
     evaluate("a.closeOverflow()")
     for _ in range(10):
         evaluate("a.dispatcher.redisplay()")
         assert evaluate("a._legacy.size === 1 && legacy.icon.inOverflow")
+    wait_for_save()
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:systray@cinnamon.org:2'])")
     wait(lambda: evaluate("!a"))
     time.sleep(1.3)
@@ -236,21 +359,38 @@ try:
     reinstall()
     wait(lambda: order(True) == expected)
 
+    # Restart Cinnamon with both clients still running. They must re-register
+    # with the new shell and keep the order saved by the old instance.
+    wait_for_save()
+    shell.terminate()
+    shell.wait(timeout=5)
+    log_start = log.stat().st_size
+    shell = start_shell()
+    wait_for_desktop(log_start)
+    wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
+
+    # Keep both providers populated through a switch to Cinnamon's light theme.
+    Gio.Settings.new("org.cinnamon.theme").set_string("name", "Mint-Y-Aqua")
+    Gio.Settings.sync()
+    wait(lambda: evaluate("imports.ui.main.themeManager.themeDirectory?.endsWith('/Mint-Y-Aqua/cinnamon')"))
+    assert order(True) == expected
+
     # The new app sorts last alphabetically but must appear first on the panel.
     evaluate("a.setAllHidden(false)")
     newcomer = XApp.StatusIcon.new()
     newcomer.set_name("zzz-new")
-    newcomer.set_icon_name("folder")
+    newcomer.set_icon_name(file_icon)
     newcomer.set_visible(True)
     newcomer.connect("button-press-event", lambda *_: events.append("new-press"))
     newcomer.connect("button-release-event", lambda *_: events.append("new-release"))
     wait(lambda: len(order()) == 3)
     assert order() == ["zzz-new", *expected]
+    check_file_icon("a.ordered(false)[0].icon")
     time.sleep(.25)
     drag(panel_icon(0), panel_icon(2))
     assert order() == [expected[1], expected[0], "zzz-new"]
     assert evaluate("a.ordered(false).every((e,i) => a.manager_container.get_child_at_index(i+1) === e.icon.actor)")
-    assert events == ["click", "xapp", "scroll", "menu"]
+    assert events == ["click", "xapp", "scroll"]
     time.sleep(.2)
     click(panel_icon(2))
     wait(lambda: events[-2:] == ["new-press", "new-release"])
@@ -262,8 +402,12 @@ try:
     if order()[1] != legacy_id:
         drag("legacy.icon.actor", panel_icon(1))
     assert order() == ["test-icon", legacy_id, "zzz-new"]
+    # A disappearing XEmbed icon must drop its hold without forwarding a click.
+    before = hold_legacy(3)
     legacy.set_visible(False)
-    wait(lambda: evaluate("a._legacy.size === 0"))
+    wait(lambda: evaluate("a._legacy.size === 0 && !a.drag.active"))
+    release(3)
+    assert len(legacy_buttons) == before and not legacy_menu.get_mapped()
     time.sleep(.2)
     drag(panel_icon(0), panel_icon(1))
     assert order() == ["zzz-new", "test-icon"]
@@ -341,6 +485,7 @@ try:
     pending.set_name("other title")
     wait(lambda: evaluate("Object.values(a.entries).some(e => e.role === 'other title')"))
     assert "app:tray-helper" in order()
+    wait_for_save()
     saved = json.loads(config.read_text())
     for key in ["hidden-list", "shown-list", "icon-order"]:
         assert not set(saved[key]["value"]) & {"untitled", temporary_id, ":999.987", fake_name.lower(), "other title"}
@@ -371,12 +516,10 @@ try:
     wait(lambda: evaluate("!!a?.manager_container.vertical && a.ordered(false).length === 13"))
     evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom'])")
     wait(lambda: evaluate("!!a && !a.manager_container.vertical && a.ordered(false).length === 13"))
-    errors = ["JS ERROR", "St:ERROR", "Cjs-CRITICAL", "Clutter-CRITICAL", "Gjs-CRITICAL",
-              "St-CRITICAL", "na_tray_manager_manage_screen: assertion", "Unknown tag 'IMAGE'"]
-    for error in errors:
-        assert error not in log.read_text(), error
+    check_log()
     print("PASS: XApp, XEmbed, clicks, scrolling, panel and popup drag, new and returning apps, "
-          "visibility, forget, redisplay, tray switch, reload, identity, hover, menus, scale, orientation")
+          "visibility, forget, redisplay, tray switch, reload, identity, hover, GTK menus, cancelled holds, "
+          "Cinnamon restart, dark and light themes, scale, orientation")
 except Exception:
     print(log.read_text()[-5000:])
     raise
