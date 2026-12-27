@@ -41,6 +41,9 @@ with Image.open("artwork/smart-tray.gif") as demo:
     assert 15000 <= sum(frame.info["duration"] for frame in ImageSequence.Iterator(demo)) <= 20000
 PY
 xgettext "$src/po/$uuid.pot" -o /dev/null
+for po in "$src"/po/*.po; do
+    msgcmp "$po" "$src/po/$uuid.pot"
+done
 
 # No desktop required. Check both Smart Tray profile locations in a private home.
 work=$(mktemp -d)
@@ -54,8 +57,49 @@ new="$profiles/$uuid/$uuid.json"
 mkdir -p "$(dirname "$old")" "$(dirname "$legacy")"
 echo '{"hidden-list":{"value":["sample"]}}' > "$old"
 cp "$old" "$work/original"
+
+# Without msgfmt the applet and translation sources should still install.
+mkdir "$work/bin"
+ln -s /usr/bin/{bash,dirname,install,realpath} "$work/bin/"
+PATH="$work/bin" XDG_DATA_HOME='' ./install.sh 2>"$work/error"
+grep -q msgfmt "$work/error"
+diff -r "$src" "$HOME/.local/share/cinnamon/applets/$uuid"
+[[ ! -e $HOME/.local/share/locale ]]
+
 ./install.sh
 diff -r "$src" "$XDG_DATA_HOME/cinnamon/applets/$uuid"
+/usr/bin/python3 - "$uuid" "$src/po" <<'PY'
+import gettext
+import os
+import sys
+from pathlib import Path
+
+uuid = sys.argv[1]
+locale = Path.home() / ".local/share/locale"
+xdg_locale = Path(os.environ["XDG_DATA_HOME"]) / "locale"
+for source in Path(sys.argv[2]).glob("*.po"):
+    lang = source.stem
+    path = Path(lang) / "LC_MESSAGES" / f"{uuid}.mo"
+    assert (locale / path).read_bytes() == (xdg_locale / path).read_bytes(), lang
+    with (locale / path).open("rb") as stream:
+        catalog = gettext.GNUTranslations(stream)
+    assert catalog.info()["language"] == lang, lang
+    for n in (0, 1, 2, 4, 5, 11, 12, 21, 22, 101):
+        count = catalog.ngettext("%d hidden icon", "%d hidden icons", n)
+        assert str(n) in count % n, (lang, n, count)
+
+ru = gettext.translation(uuid, locale, languages=["ru"])
+assert ru.gettext("Manage icons") == "Управление значками"
+assert ru.gettext("Icon size") == "Размер значка"
+for counts, form in [
+    ((1, 21), "скрытый значок"),
+    ((2, 3, 4, 22), "скрытых значка"),
+    ((0, 5, 11, 12, 14, 25), "скрытых значков"),
+]:
+    for n in counts:
+        assert ru.ngettext("%d hidden icon", "%d hidden icons", n) % n == f"{n} {form}", n
+PY
+
 [[ ! -e $new ]]
 echo '{}' > "$legacy"
 ./install.sh --migrate
@@ -96,4 +140,4 @@ cmp "$previous" "$work/source"
 [[ $(stat -c '%a' "$new") == 600 ]]
 ./install.sh --migrate
 cmp "$new" "$work/source"
-echo 'PASS: syntax, metadata, assets, local installation, migration and preferences'
+echo 'PASS: syntax, metadata, assets, local installation, translations, migration and preferences'

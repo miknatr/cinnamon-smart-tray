@@ -98,6 +98,21 @@ def check_file_icon(icon):
     assert width == height == size * scale, (width, height, size, scale)
 
 
+def check_recorder_size():
+    # Show just the actors so Cinnamon allocates both drawing areas without recording.
+    stock = "imports.ui.appletManager.getRunningInstancesForUuid('xapp-status@cinnamon.org')[0]"
+    indicators = f"[a._recorder, {stock}?._recording_indicator]"
+    wait(lambda: evaluate(f"{indicators}.every(i => !!i)"))
+    assert not evaluate("imports.ui.main.screenRecorder.recording")
+    evaluate(f"{indicators}.forEach(i => i.actor.show())")
+    try:
+        wait(lambda: evaluate(f"{indicators}.every(i => i._indicator.mapped && i._indicator.has_allocation())"))
+        actual, expected = evaluate(f"{indicators}.map(i => i._indicator.get_size())")
+        assert actual == expected and actual[0] == actual[1] > 0, (actual, expected, scale)
+    finally:
+        evaluate(f"{indicators}.forEach(i => i.actor.hide())")
+
+
 def check_legacy_scale():
     def painted():
         point = screen_center("legacy.icon.actor")
@@ -126,15 +141,61 @@ def wait_for_save():
     wait(lambda: json.loads(config.read_bytes()) == evaluate("a.settings.settingsData"))
 
 
-def set_colors(mode):
+def set_remote(key, value):
     # Configure writes the profile before delivering a settings notification.
     wait_for_save()
     profile = json.loads(config.read_bytes())
-    profile["icon-color-mode"]["value"] = mode
+    profile[key]["value"] = value
     config.write_text(json.dumps(profile, indent=4))
-    payload = json.dumps(json.dumps(mode))
-    evaluate(f'a.settings.remoteUpdate("icon-color-mode", {payload})')
+    payload = json.dumps(json.dumps(value))
+    evaluate(f"a.settings.remoteUpdate({json.dumps(key)}, {payload})")
+
+
+def set_colors(mode):
+    set_remote("icon-color-mode", mode)
     assert evaluate("a.iconColorMode") == mode
+
+
+def check_external_settings():
+    def load_profile(data):
+        # Reset and import write the whole profile and notify Cinnamon with an empty key.
+        config.write_text(data)
+        bus.call_sync("org.Cinnamon", "/org/Cinnamon", "org.Cinnamon", "updateSetting",
+                      GLib.Variant("(ssss)", [config.stem, config.stem, "", '""']),
+                      None, Gio.DBusCallFlags.NONE, 2000, None)
+        assert evaluate("a.settings.settingsData") == json.loads(data)
+
+    wait_for_save()
+    saved = config.read_text()
+    hidden = order(True)
+    evaluate("a.menu.open(false)")
+    evaluate("a.popup._page(true)")
+    switches = "a.popup.list.get_children().map(row => row.get_first_child()?.accessible_name)"
+    before = evaluate(switches)
+
+    profile = json.loads(saved)
+    for key in ["hidden-list", "shown-list", "icon-order"]:
+        profile[key]["value"] = profile[key]["default"]
+    load_profile(json.dumps(profile))
+    assert set(order()) == set(hidden) and evaluate("a.popup.empty.visible")
+    wait(lambda: all(name.endswith(", shown on panel") for name in evaluate(switches)))
+
+    # Changing just the order must move the actors too.
+    profile["icon-order"]["value"] = order()[::-1]
+    load_profile(json.dumps(profile))
+    assert evaluate("a.ordered(false).every((e,i) => a.manager_container.get_child_at_index(i+1) === e.icon.actor)")
+    profile["shown-list"]["value"] = ["inactive"]
+    load_profile(json.dumps(profile))
+    wait(lambda: len(evaluate(switches)) > len(before))
+    profile["hidden-list"]["value"] = [hidden[0]]
+    load_profile(json.dumps(profile))
+    assert order(True) == [hidden[0]]
+
+    load_profile(saved)
+    assert order(True) == hidden and evaluate("a._chevronCount.text === '2'")
+    assert evaluate("a.ordered(true).every((e,i) => a.popup.layoutManager.get_child_at(i,0) === e.icon.actor)")
+    wait(lambda: evaluate(switches) == before)
+    evaluate("a.closeOverflow()")
 
 
 def check_colors(actor, grayscale):
@@ -192,6 +253,44 @@ def hold_legacy(button):
 def release(button):
     subprocess.run(["xdotool", "mouseup", str(button)], check=True)
     wait(lambda: not evaluate("a.drag.active"))
+
+
+def press_key(name, focus=None):
+    subprocess.run(["xdotool", "key", name], check=True)
+    if focus:
+        wait(lambda: evaluate(f"global.stage.key_focus === {focus}"))
+
+
+def check_keyboard():
+    tile = "a.ordered(true)[0].icon.actor"
+    pinned = "legacy.icon.actor"
+    assert evaluate(f"{tile}.can_focus && {tile}.accessible_name === 'test-icon'")
+    assert evaluate(f"{pinned}.can_focus && {pinned}.accessible_name === 'Battle.net'")
+    click("a._chevron")
+    wait(lambda: evaluate("a.menu.isOpen && !a.menu.animating"))
+    press_key("Tab", tile)
+    press_key("ctrl+Return", tile)
+    press_key("F6", pinned)
+    press_key("F6", tile)
+    press_key("Return")
+    wait(lambda: "xapp" in events and not evaluate("a.menu.isOpen"))
+    assert events == ["xapp"]
+    # A pointer click on a pinned icon still just dismisses the open popup.
+    click("a._chevron")
+    wait(lambda: evaluate("a.menu.isOpen && !a.menu.animating"))
+    click(pinned)
+    wait(lambda: not evaluate("a.menu.isOpen"))
+    assert not legacy_buttons
+    click("a._chevron")
+    wait(lambda: evaluate("a.menu.isOpen && !a.menu.animating"))
+    press_key("F6", pinned)
+    press_key("Left", "a._chevron")
+    press_key("Right", pinned)
+    press_key("space")
+    wait(lambda: len(legacy_buttons) >= 2 and not evaluate("a.menu.isOpen"))
+    assert legacy_buttons == [("press", 1), ("release", 1)]
+    assert events == ["xapp", "click"]
+    events.clear()
 
 
 def check_legacy_menu(in_popup):
@@ -255,8 +354,6 @@ def check_log():
 
 
 def check_wayland():
-    # Xvfb hosts the nested compositor. XApp communicates over the private
-    # session bus, so this test needs neither Xwayland nor simulated input.
     assert evaluate("imports.gi.Meta.is_wayland_compositor() && !a.dispatcher && a._legacy.size === 0")
     icons = []
     for name in ["test-icon", "new-item"]:
@@ -284,8 +381,29 @@ def check_wayland():
         view = f"a.ordered({group})[0].icon.icon_holder"
         assert evaluate(f"!!{view}.get_effect('smart-tray-grayscale')") == enabled
     assert evaluate("!a.dispatcher && a._legacy.size === 0")
+
+    # Xvfb hosts the nested compositor at (0, 0). Check the mapping and
+    # wait for Cinnamon's reload highlight to stop intercepting clicks.
+    move_to(panel_icon(0))
+    wait(lambda: evaluate("global.get_pointer().slice(0, 2)") == screen_center(panel_icon(0)))
+    wait(lambda: evaluate("global.stage.get_actor_at_pos(imports.gi.Clutter.PickMode.REACTIVE, "
+                          f"...global.get_pointer().slice(0, 2)) === {panel_icon(0)}"))
+    icons[0].connect("button-press-event", lambda *_: events.append("press"))
+    icons[0].connect("button-release-event", lambda *_: events.append("release"))
+    icons[1].connect("button-press-event", lambda *_: events.append("grid-press"))
+    click(panel_icon(0))
+    wait(lambda: events == ["press", "release"])
+    pointer = "imports.gi.Clutter.get_default_backend().get_default_seat().get_pointer()"
+    idle = f"!a.drag.active && !{pointer}.get_grabbed_actor()"
+    assert evaluate(idle)
+    click("a._chevron")
+    wait(lambda: evaluate("a.menu.isOpen && !a.menu.animating && a.popup.home.visible"))
+    drag("a.ordered(true)[0].icon.actor", panel_icon(0))
+    assert order() == ["new-item", "test-icon"] and order(True) == []
+    assert evaluate(idle) and events == ["press", "release"]
     check_log()
-    print("PASS: nested Wayland, XApp icons, visibility, management, artwork, color settings, reload, XEmbed disabled")
+    print("PASS: nested Wayland, XApp icons, click, drag, visibility, management, artwork, color settings, "
+          "reload, XEmbed disabled")
 
 
 wayland = sys.argv[1:] == ["--wayland"]
@@ -336,6 +454,7 @@ try:
     wait(lambda: evaluate("legacy?.name === 'Battle.net' && a.ordered(true).length === 1"))
     assert evaluate("legacy.icon.inOverflow") is False
     wait(lambda: evaluate("legacy.icon.actor.mapped && legacy.icon.actor.width > 0"))
+    check_keyboard()
     check_legacy_menu(in_popup=False)
     before_middle = hold_legacy(2)
     release(2)
@@ -376,6 +495,7 @@ try:
     wait(lambda: evaluate("a.ordered(true)[0]?.role === 'test-icon (busy)'"))
     time.sleep(.4)
     assert order(True) == ["test-icon"]
+    assert evaluate(f"{hidden}.actor.accessible_name") == "test-icon (busy)"
     native.set_name("test-icon")
     click(hidden + ".actor")
     wait(lambda: "xapp" in events and not evaluate("a.menu.isOpen"))
@@ -424,11 +544,26 @@ try:
     time.sleep(.2)
     assert evaluate(f"a.popup.layoutManager.get_child_at({expected.index(legacy_id)},0) === legacy.icon.actor")
     assert events == ["click", "xapp"]
+    # Tab follows the swapped order. Activate the XEmbed tile without hovering it.
+    move_to("a._chevron")
+    press_key("Tab", "a.ordered(true)[0].icon.actor")
+    press_key("Right", "a.ordered(true)[1].icon.actor")
+    if expected[0] == legacy_id:
+        press_key("Left", "legacy.icon.actor")
+    before = len(legacy_buttons)
+    press_key("KP_Enter")
+    wait(lambda: len(legacy_buttons) >= before + 2 and not evaluate("a.menu.isOpen"))
+    assert legacy_buttons[before:] == [("press", 1), ("release", 1)]
+    assert events.pop() == "click"
+    click("a._chevron")
+    wait(lambda: evaluate("a.menu.isOpen && !a.menu.animating"))
     click("legacy.icon.actor", 4)
     wait(lambda: "scroll" in events)
     # Leaving the icon with a secondary button held never starts a drag.
     # Escape cancels the pending click before the physical button is released.
+    press_key("Tab", "a.ordered(true)[0].icon.actor")
     before = hold_legacy(3)
+    press_key("Return", "a.ordered(true)[0].icon.actor")
     move_to("global.stage")
     assert not evaluate("!!a.drag.clone")
     subprocess.run(["xdotool", "key", "Escape"], check=True)
@@ -450,18 +585,87 @@ try:
     check_legacy_scale()
     evaluate("a.closeOverflow()")
     wait_for_save()
+
+    # Saved trays on a disconnected monitor cannot take either protocol.
+    assert evaluate("global.display.get_n_monitors() === 1")
+    evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom', '2:1:bottom'])")
+    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:1', "
+             "'panel2:right:1:systray@cinnamon.org:6', 'panel2:right:2:xapp-status@cinnamon.org:7'])")
+    trays = "['systray@cinnamon.org', 'xapp-status@cinnamon.org']"
+    instances = f"{trays}.map(uuid => imports.ui.appletManager.getRunningInstancesForUuid(uuid)[0])"
+    wait(lambda: evaluate(f"{trays}.every(uuid => imports.ui.extension.getExtension(uuid))"))
+    assert evaluate(f"{instances}.every(tray => !tray)")
+    evaluate("a.menu.open(false)")
+    assert order(True) == expected and evaluate("!!a.dispatcher && !a.popup.notice.visible")
+    check_legacy_scale()
+
+    # Add and remove the panel without changing the applet definitions.
+    # The stock XApp applet treats the literal <IMAGE> in our tooltip as markup.
+    native.set_tooltip_text("CopyQ")
+    evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom', '2:0:top'])")
+    wait(lambda: evaluate("!a.dispatcher && !a.ordered(true).length && a.popup.notice.visible"))
+    wait(lambda: evaluate(f"{instances}[0].button_box.get_n_children() === 1 && "
+                          f"Object.keys({instances}[1].statusIcons).length === 1"))
+    evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom'])")
+    wait(lambda: order(True) == expected and evaluate("!!a.dispatcher && !a.popup.notice.visible"))
+    check_legacy_scale()
+    evaluate("a.closeOverflow()")
+
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:systray@cinnamon.org:2'])")
     wait(lambda: evaluate("!a"))
     time.sleep(1.3)
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3'])")
     wait(lambda: evaluate("legacy?.icon.inOverflow") and len(order(True)) == 2)
     assert order(True) == expected
-    # Leave stock tray actors alone when both providers are enabled.
+
+    # Leave stock tray actors and their live preferences alone during handover.
+    evaluate("a._setHidden('test-icon', false)")
+    lists = "['hidden-list', 'shown-list', 'icon-order'].map(k => a._getList(k))"
+    saved = evaluate(lists)
+    evaluate("a._setHidden('inactive', true)")
+    evaluate("a._setHidden('xembed:inactive', false)")
+    with_inactive = evaluate(lists)
+    forget = ("a._applet_context_menu._getMenuItems().find(item => item.label?.text === 'All icons')"
+              ".menu._getMenuItems().find(item => item.label?.text === 'Forget inactive apps')")
+    # Keep an old forget button to simulate a click before the next list refresh.
+    evaluate("a.popup._page(true)")
+    evaluate("a.popup._page(false)")
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3', "
              "'panel1:right:1:systray@cinnamon.org:4', 'panel1:right:2:xapp-status@cinnamon.org:5'])")
-    wait(lambda: evaluate("!a.dispatcher && !a._legacy.size && !a.ordered(true).length"))
+    wait(lambda: evaluate("!a.dispatcher && !a._legacy.size && !a.ordered(false).length && !a.ordered(true).length"))
     time.sleep(1.5)
+    check_recorder_size()
+    evaluate("a.popup.list.get_last_child().get_last_child().emit('clicked', 1)")
+    assert evaluate(lists) == with_inactive
+    evaluate("a._applet_context_menu.open(false)")
+    assert not evaluate(f"{forget}.actor.reactive")
+    # Even direct activation must recheck ownership.
+    evaluate(f"{forget}.activate(null)")
+    assert evaluate(lists) == with_inactive
+    evaluate("a.popup._page(true)")
+    assert evaluate("a.popup.list.get_first_child().text === 'Not managed by Smart Tray'")
+    assert evaluate("a.popup.list.get_children().every(row => row.text !== 'Not running' && "
+                    "row.get_last_child()?.style_class !== 'smart-tray-forget')")
+    evaluate("a.popup._page(false)")
+
+    # With XApp still delegated, only the inactive legacy preference can go.
+    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3', "
+             "'panel1:right:2:xapp-status@cinnamon.org:5'])")
+    wait(lambda: order(True) == [legacy_id] and not order())
+    evaluate("a._applet_context_menu.open(false)")
+    assert evaluate(f"{forget}.actor.reactive")
+    evaluate(f"{forget}.activate(null)")
+    assert evaluate(lists) == [with_inactive[0], saved[1], saved[2]]
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3'])")
+    wait(lambda: order() == ["test-icon"])
+    # A dedicated panel applet can claim one live icon even without another tray.
+    evaluate("imports.ui.main.systrayManager.registerTrayIconReplacement('test-icon', 'tray-test')")
+    assert not order()
+    evaluate(f"{forget}.activate(null)")
+    assert evaluate(lists) == saved
+    evaluate("imports.ui.main.systrayManager.unregisterTrayIconReplacement('tray-test')")
+    native.set_tooltip_text("CopyQ <IMAGE>")
+    evaluate("a._setHidden('test-icon', true)")
     wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
     reinstall()
     wait(lambda: order(True) == expected)
@@ -483,11 +687,14 @@ try:
     check_legacy_scale()
     evaluate("a.closeOverflow()")
 
-    # Keep both providers populated through a switch to Cinnamon's light theme.
-    Gio.Settings.new("org.cinnamon.theme").set_string("name", "Mint-Y-Aqua")
-    Gio.Settings.sync()
+    # Write through the shell's keyfile backend. A separate process can
+    # overwrite the current panel layout with a stale copy during a theme change.
+    layout = evaluate("global.settings.get_strv('enabled-applets')")
+    evaluate("imports.gi.Gio.Settings.new('org.cinnamon.theme').set_string('name', 'Mint-Y-Aqua')")
     wait(lambda: evaluate("imports.ui.main.themeManager.themeDirectory?.endsWith('/Mint-Y-Aqua/cinnamon')"))
+    assert evaluate("global.settings.get_strv('enabled-applets')") == layout
     wait(lambda: order(True) == expected)
+    check_external_settings()
 
     # The new app sorts last alphabetically but must appear first on the panel.
     evaluate("a.setAllHidden(false)")
@@ -499,6 +706,18 @@ try:
     newcomer.connect("button-release-event", lambda *_: events.append("new-release"))
     wait(lambda: len(order()) == 3)
     assert order() == ["zzz-new", *expected]
+
+    # Only zzz-new has a saved slot without an explicit visibility choice.
+    evaluate("a._setHidden('test-icon', true)")
+    set_remote("hide-new-icons", True)
+    assert evaluate("a.hideNewIcons")
+    assert order() == ["zzz-new", legacy_id] and order(True) == ["test-icon"]
+    reinstall()
+    wait(lambda: order() == ["zzz-new", legacy_id] and order(True) == ["test-icon"])
+    set_remote("hide-new-icons", False)
+    assert not evaluate("a._hasSettings('zzz-new')")
+    evaluate("a._setHidden('test-icon', false)")
+
     check_file_icon("a.ordered(false)[0].icon")
     time.sleep(.25)
     drag(panel_icon(0), panel_icon(2))
@@ -548,6 +767,35 @@ try:
     drag(panel_icon(0), "global.stage")
     assert order() == ["zzz-new", legacy_id, "test-icon"]
     assert events.count("new-press") == events.count("new-release") == 1
+
+    # Cancel over a valid drop target while a client has keyboard focus.
+    keys = []
+    window = Gtk.Window()
+    window.connect("key-press-event", lambda _, event: keys.append(event.keyval))
+    window.show_all()
+    wait(lambda: window.is_active())
+    start_drag(panel_icon(0))
+    move_to("a._chevron")
+    wait(lambda: evaluate("a.drag._highlight === a._chevron"))
+    evaluate("a.testPointer = a.drag.device")
+    key_handler = evaluate("global.stage.connect('key-press-event', (_, e) => "
+                           "{ a.testKey = e.get_key_symbol(); return false; })")
+    subprocess.run(["xdotool", "key", "a"], check=True)
+    wait(lambda: evaluate("a.testKey === imports.gi.Clutter.KEY_a"))
+    evaluate(f"global.stage.disconnect({key_handler})")
+    assert evaluate("a.drag.active")
+    subprocess.run(["xdotool", "key", "Escape"], check=True)
+    wait(lambda: evaluate("!a.drag.active && !a.drag.clone && !a.drag._highlight"))
+    assert evaluate("!a.testPointer.get_grabbed_actor() && !imports.ui.main.modalCount")
+    release(1)
+    assert Gdk.KEY_Escape not in keys
+    subprocess.run(["xdotool", "key", "Escape"], check=True)
+    wait(lambda: Gdk.KEY_Escape in keys)
+    window.destroy()
+    assert order() == ["zzz-new", legacy_id, "test-icon"]
+    assert not evaluate("a.menu.isOpen")
+    assert events.count("new-press") == events.count("new-release") == 1
+
     # A slight movement during a click must still activate the app exactly once.
     subprocess.run(["xdotool", "mousemove", *centre(panel_icon(0)), "mousedown", "1",
                     "mousemove_relative", "2", "0", "mouseup", "1"], check=True)
@@ -571,6 +819,7 @@ try:
     evaluate('a.settings.setValue("open-on-hover", false)')
     start_drag(panel_icon(0))
     reinstall()
+    assert not evaluate("imports.ui.main.modalCount")
     subprocess.run(["xdotool", "mouseup", "1"], check=True)
     assert order() == ["zzz-new", "test-icon"]
     time.sleep(.3)
@@ -587,8 +836,44 @@ try:
         evaluate("[a.menu.isOpen, a.popup.editor.visible, a.popup.scroll.style]"))
     evaluate("a.closeOverflow()")
     reinstall()
+
+    # XApp can publish a title from the start, even without a user action.
+    # Neither the tray lookup nor its timeout may save it as an identifier.
+    titles = ["alice@example.org", "Budget.final.pdf", "Mail (12 unread)", "Project notes — Editor"]
+    private_icons = []
+    before = config.read_bytes()
+    for title in titles:
+        icon = XApp.StatusIcon.new()
+        icon.set_name(title)
+        icon.set_icon_name("folder")
+        icon.set_visible(True)
+        private_icons.append(icon)
+    wait(lambda: len(order()) + len(order(True)) == 2 + len(titles))
+    temporary = order(True)
+    assert len(set(temporary)) == len(titles) and all(key.startswith(":pending-") for key in temporary)
+    for key in temporary:
+        evaluate(f"a._setHidden({json.dumps(key)}, false)")
+    assert not order(True)
+    wait_for_save()
+    assert config.read_bytes() == before
+
+    # Only the new stable ID and its chosen visibility should survive a reload.
+    private_icons[0].set_name("org.example.Mail")
+    wait(lambda: "org.example.mail" in order())
+    reinstall()
+    wait(lambda: len(order(True)) == len(titles) - 1)
+    assert "org.example.mail" in order()
+    wait_for_save()
+    expected_profile = json.loads(before)
+    expected_profile["icon-order"]["value"].insert(0, "org.example.mail")
+    expected_profile["shown-list"]["value"].append("org.example.mail")
+    assert json.loads(config.read_bytes()) == expected_profile
+    del icon, private_icons
+    wait(lambda: len(order()) == 2 and not order(True))
+
     # Temporary names, including a status notifier name containing a PID,
     # cannot create permanent preferences or leak into diagnostic messages.
+    set_remote("hide-new-icons", True)
     evaluate('a.settings.setValue("debug-log", true)')
     pending = XApp.StatusIcon.new()
     pending.set_name(":999.987")
@@ -614,7 +899,6 @@ try:
     # Cap the hidden grid too, even with one column at maximum icon size.
     evaluate('a.settings.setValue("columns", 1)')
     evaluate('a.settings.setValue("overflow-icon-size", 48)')
-    evaluate('a.settings.setValue("hide-new-icons", true)')
     extra = []
     for i in range(10):
         icon = XApp.StatusIcon.new()
@@ -623,11 +907,17 @@ try:
         icon.set_visible(True)
         extra.append(icon)
     wait(lambda: len(order(True)) >= 12)
+    set_remote("hide-new-icons", False)
+    assert len(order(True)) == 12 and order() == ["app:tray-helper"]
     evaluate("a.menu.open(false)")
     time.sleep(.35)
     height, content, viewport = menu_size("gridScroll")
     assert 550 * scale < height <= 600 * scale and content > viewport, (height, content, viewport)
-    evaluate("a.closeOverflow()")
+    press_key("Shift+Tab", "a.popup.home.get_last_child()")
+    press_key("Shift+Tab", "a.ordered(true).at(-1).icon.actor")
+    wait(lambda: evaluate("a.popup.gridScroll.get_vscroll_bar().get_adjustment().value > 0"))
+    press_key("Escape")
+    wait(lambda: not evaluate("a.menu.isOpen"))
     evaluate("a.setAllHidden(false)")
     wait(lambda: len(order()) == 13)
     # Move the actual panel and check how Cinnamon reorients the applet.
@@ -636,7 +926,7 @@ try:
     evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom'])")
     wait(lambda: evaluate("!!a && !a.manager_container.vertical && a.ordered(false).length === 13"))
     check_log()
-    print("PASS: XApp, XEmbed, icon colors, clicks, scrolling, panel and popup drag, new and returning apps, "
+    print("PASS: XApp, XEmbed, icon colors, keyboard, clicks, scrolling, panel and popup drag, new and returning apps, "
           "visibility, forget, redisplay, tray switch, reload, identity, hover, GTK menus, cancelled holds, "
           "Cinnamon restart, dark and light themes, scale, orientation")
 except Exception:

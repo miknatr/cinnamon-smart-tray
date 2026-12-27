@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 17:50+0200\n"
+"POT-Creation-Date: 2026-12-27 21:26+0200\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18,77 +18,81 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#. identity.js:101
+#. identity.js:116
 msgid "Unnamed icon"
 msgstr ""
 
-#. identity.js:239
+#. identity.js:254
 #, javascript-format
 msgid "Steam %s"
 msgstr ""
 
-#. popup.js:65
+#. popup.js:69
 msgid "Remove the other tray from the panel"
 msgstr ""
 
-#. popup.js:76
+#. popup.js:80
 msgid "No hidden icons"
 msgstr ""
 
-#. popup.js:83 popup.js:85 popup.js:116
+#. popup.js:87 popup.js:89 popup.js:118
 msgid "Manage icons"
 msgstr ""
 
-#. popup.js:91
+#. popup.js:95
 msgid "Show on panel"
 msgstr ""
 
-#. popup.js:92
+#. popup.js:96
 msgid "Back to hidden icons"
 msgstr ""
 
-#. popup.js:121
+#. popup.js:123
 msgid "All icons"
 msgstr ""
 
-#. popup.js:122
+#. popup.js:124
 msgid "Show all on panel"
 msgstr ""
 
-#. popup.js:123
+#. popup.js:125
 msgid "Hide all"
 msgstr ""
 
-#. popup.js:124
+#. popup.js:126
 msgid "Forget inactive apps"
 msgstr ""
 
-#. popup.js:168
+#. popup.js:171
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] ""
 msgstr[1] ""
 
-#. popup.js:242
+#. popup.js:266
 msgid "No tray icons yet"
 msgstr ""
 
-#. popup.js:247
+#. popup.js:271
 msgid "Not running"
 msgstr ""
 
-#. popup.js:276
+#. popup.js:271
+msgid "Not managed by Smart Tray"
+msgstr ""
+
+#. popup.js:300
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr ""
 
-#. popup.js:276
+#. popup.js:300
 #, javascript-format
 msgid "%s, hidden"
 msgstr ""
 
-#. popup.js:282 popup.js:288
+#. popup.js:306 popup.js:309
 #, javascript-format
 msgid "Forget %s"
 msgstr ""
@@ -112,7 +116,9 @@ msgid "Hide new icons by default"
 msgstr ""
 
 #. settings-schema.json->hide-new-icons->tooltip
-msgid "You can pin individual apps under Manage icons."
+msgid ""
+"This applies only to apps Smart Tray has not seen before. You can pin "
+"individual apps under Manage icons."
 msgstr ""
 
 #. settings-schema.json->icon-color-mode->description

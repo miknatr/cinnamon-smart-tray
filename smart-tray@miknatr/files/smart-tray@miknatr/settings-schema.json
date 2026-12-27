@@ -7,7 +7,7 @@
         "type": "switch",
         "default": false,
         "description": "Hide new icons by default",
-        "tooltip": "You can pin individual apps under Manage icons."
+        "tooltip": "This applies only to apps Smart Tray has not seen before. You can pin individual apps under Manage icons."
     },
     "icon-color-mode": {
         "type": "combobox",

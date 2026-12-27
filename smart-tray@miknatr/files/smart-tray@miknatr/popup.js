@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 const Applet = imports.ui.applet;
-const AppletManager = imports.ui.appletManager;
 const PopupMenu = imports.ui.popupMenu;
 const Mainloop = imports.mainloop;
 const Main = imports.ui.main;
@@ -16,6 +15,7 @@ const loadModule = Me ? name => Me.imports[name] : require;
 const {isPending, prettyName, isUnstableName} = loadModule("identity");
 const {_, ngettext} = loadModule("i18n");
 const CENTER = Clutter.ActorAlign.CENTER;
+const ACTIVE = 0, UNAVAILABLE = 1, INACTIVE = 2;
 
 function glyph(name, size = 16) {
     return new St.Icon({icon_name: name + "-symbolic", icon_type: St.IconType.SYMBOLIC,
@@ -55,8 +55,12 @@ var TrayPopup = class TrayPopup {
         this.applet = applet;
         this.manager = new PopupMenu.PopupMenuManager(applet);
         this.menu = new Applet.AppletPopupMenu(applet, applet.orientation);
-        // Anchor to the arrow even when many applications are pinned.
-        this.menu.sourceActor = applet._chevron;
+        // Keep pinned icons in the menu's focus scope, but anchor to the arrow.
+        this.menu.sourceActor = applet.manager_container;
+        this.menu.actor.connect("show", () => {
+            let [x, y] = applet._chevron.get_transformed_position();
+            this.menu.shiftToPosition(applet.manager_container.vertical ? y : x + applet._chevron.width / 2);
+        });
         this.menu.setCustomStyleClass("smart-tray");
         this.manager.addMenu(this.menu);
 
@@ -100,8 +104,6 @@ var TrayPopup = class TrayPopup {
         this.menu.connect("open-state-changed", (_, open) => {
             applet._cancelHoverOpen();
             if (open) {
-                this.notice.visible = ["systray@cinnamon.org", "xapp-status@cinnamon.org", "tray-overflow@electricar"].some(uuid =>
-                    AppletManager.getRunningInstancesForUuid(uuid).length > 0);
                 this._sizePage();
                 if (applet.openOnHover) applet._startLeaveWatch();
             } else {
@@ -121,10 +123,9 @@ var TrayPopup = class TrayPopup {
         let actions = new PopupMenu.PopupSubMenuMenuItem(_("All icons"));
         actions.menu.addAction(_("Show all on panel"), () => applet.setAllHidden(false));
         actions.menu.addAction(_("Hide all"), () => applet.setAllHidden(true));
-        actions.menu.addAction(_("Forget inactive apps"), () => {
-            for (let app of this.apps()) if (!app.entry) applet._forgetId(app.id);
-        });
+        this._forgetAction = actions.menu.addAction(_("Forget inactive apps"), () => this._forgetInactive());
         ctx.addMenuItem(actions);
+        applet.signals.connect(ctx, "open-state-changed", () => this.refresh());
         this.layout();
     }
 
@@ -161,11 +162,15 @@ var TrayPopup = class TrayPopup {
                 if (cell.left_attach !== x) cell.left_attach = x;
                 if (cell.top_attach !== y) cell.top_attach = y;
             }
+            // St follows child order for Tab, independently of grid coordinates.
+            if (this.grid.get_child_at_index(i) !== actor) this.grid.set_child_at_index(actor, i);
         });
         this.gridScroll.visible = icons.length > 0;
         this.empty.visible = icons.length === 0;
         if (this.menu.isOpen) this._sizePage();
-        a._chevronTooltip.set_text(ngettext("%d hidden icon", "%d hidden icons", icons.length).format(icons.length));
+        let count = ngettext("%d hidden icon", "%d hidden icons", icons.length).format(icons.length);
+        a._chevronTooltip.set_text(count);
+        a._chevron.accessible_name = count;
         a._chevronCount.set_text(String(icons.length));
         a._chevronCount.visible = a.showCount && icons.length > 0;
     }
@@ -173,19 +178,35 @@ var TrayPopup = class TrayPopup {
     apps() {
         let a = this.applet;
         let apps = new Map();
+        let live = new Set();
         for (let entry of Object.values(a.entries)) {
+            // Another applet can display a live icon instead of us.
+            live.add(entry.id);
             if (!entry.icon) continue;
             let name = a._displayName(entry.id);
             let native = entry.proxy?.name;
             if (native && native.toLowerCase() === name) name = native;
-            apps.set(entry.id, {id: entry.id, entry, name});
+            apps.set(entry.id, {id: entry.id, entry, name, group: ACTIVE});
         }
+        // A tray handover can remove the clients themselves. Also wait for
+        // newly registered XApp icons to acquire their IDs before cleanup.
+        let xappReady = !a._otherXApp && !live.has(null);
         for (let id of [...a._getList("hidden-list"), ...a._getList("shown-list"), ...a._getList("icon-order")]) {
-            if (!apps.has(id) && !isPending(id) && !isUnstableName(id))
-                apps.set(id, {id, name: a._displayName(id)});
+            if (apps.has(id) || isPending(id) || isUnstableName(id)) continue;
+            let canCheck = id.startsWith("xembed:") ? a.dispatcher : xappReady;
+            let group = canCheck && !live.has(id) ? INACTIVE : UNAVAILABLE;
+            apps.set(id, {id, name: a._displayName(id), group});
         }
-        return [...apps.values()].sort((x, y) => Number(!x.entry) - Number(!y.entry) ||
+        return [...apps.values()].sort((x, y) => x.group - y.group ||
             GLib.utf8_collate(x.name.toLowerCase(), y.name.toLowerCase()));
+    }
+
+    _forgetInactive(id = null) {
+        // The app or its tray may have changed since the menu opened.
+        for (let app of this.apps()) {
+            if (app.group === INACTIVE && (id === null || app.id === id)) this.applet._forgetId(app.id);
+        }
+        this.refresh();
     }
 
     _page(edit) {
@@ -218,6 +239,8 @@ var TrayPopup = class TrayPopup {
     }
 
     refresh() {
+        if (this.applet._applet_context_menu.isOpen)
+            this._forgetAction.setSensitive(this.apps().some(app => app.group === INACTIVE));
         if (this.pending || !this.editor.visible) return;
         this.pending = Mainloop.idle_add(() => {
             this.pending = 0;
@@ -230,7 +253,8 @@ var TrayPopup = class TrayPopup {
         let apps = this.apps();
         // Keep the focus and scroll position stable while switches move
         // icons between the panel and the grid.
-        let key = JSON.stringify(apps.map(app => [app.id, app.name, app.entry?.key, app.entry?.proxy?.icon_name]));
+        let key = JSON.stringify(apps.map(app =>
+            [app.id, app.name, app.group, app.entry?.key, app.entry?.proxy?.icon_name]));
         if (key === this._key) {
             for (let update of this._switches) update();
             return;
@@ -240,11 +264,11 @@ var TrayPopup = class TrayPopup {
         this.list.destroy_all_children();
         this._switches = [];
         if (!apps.length) this.list.add_actor(label(_("No tray icons yet")));
-        let inactive = false;
+        let group = ACTIVE;
         for (let app of apps) {
-            if (!app.entry && !inactive) {
-                inactive = true;
-                let section = label(_("Not running"));
+            if (app.group !== group) {
+                group = app.group;
+                let section = label(group === INACTIVE ? _("Not running") : _("Not managed by Smart Tray"));
                 section.style_class = "smart-tray-note";
                 this.list.add_actor(section);
             }
@@ -278,12 +302,9 @@ var TrayPopup = class TrayPopup {
         update();
         this._switches.push(update);
         row.add_actor(toggle);
-        if (!app.entry) {
-            let forget = button(_("Forget %s").format(app.name), glyph("window-close", 14), "smart-tray-forget", () => {
-                if (Object.values(a.entries).some(e => e.id === app.id)) return;
-                a._forgetId(app.id);
-                this.refresh();
-            });
+        if (app.group === INACTIVE) {
+            let forget = button(_("Forget %s").format(app.name), glyph("window-close", 14), "smart-tray-forget",
+                () => this._forgetInactive(app.id));
             // TooltipBase already disposes itself when its actor is destroyed.
             new Tooltips.Tooltip(forget, _("Forget %s").format(app.name));
             row.add_actor(forget);

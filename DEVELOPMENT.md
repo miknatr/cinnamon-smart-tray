@@ -25,6 +25,10 @@ The shell wrapper clears the inherited session environment, creates a temporary 
 
 The X11 tests cover migration, repeated installs, stock tray coexistence and switching, XApp and XEmbed input, hover, tooltip markup, double-clicking, swaps, pinning, inactive slots, changing names and artwork, temporary IDs, bulk actions, menu sizing, panel orientation and interrupted drags. They open real GTK menus, hold and cancel secondary clicks, restart Cinnamon with both clients running and switch from a dark theme to a light one. The 2× run uses a non-default `XDG_DATA_HOME`. The driver waits for Cinnamon to finish startup and save settings before comparing profiles across reloads.
 
+The settings tests write a complete profile and notify Cinnamon over D-Bus as its settings editor does on reset and import. They check the panel order, grid cells and visibility switches while the editor is open. The recorder test shows both Smart Tray’s indicator and the stock indicator, then compares their drawing areas without starting a recording.
+
+The keyboard tests move focus between the grid and the panel, activate both kinds of icon and check that focus follows the visible order after a swap. A panel drag uses Cinnamon’s modal focus stack only after the pointer crosses the drag threshold. The test presses Esc over a valid target and checks that the next Esc reaches the previously focused window.
+
 The file icon check measures the image inside its tile on the panel and in the grid. Cinnamon 6.6 scales the requested size internally. On 6.8, Smart Tray follows the [stock XApp renderer](https://github.com/linuxmint/cinnamon/blob/8e123101a08df2dffbc07ecc3503d09f8836f46f/files/usr/share/cinnamon/applets/xapp-status%40cinnamon.org/applet.js#L222-L280) and passes the pixel size to the texture cache. A correctly sized tile can still contain an undersized image.
 
 A test notifier on the private bus supplies a bogus PID in its title. The applet must recognize the actual bus owner instead. The Steam case uses a GTK status icon with a Steam window class and an empty Battle.net directory in a synthetic prefix. It does not start Steam, Wine, Proton or Battle.net.
@@ -35,7 +39,7 @@ On Cinnamon 6.8, a burst of tray redisplays can leave a new XEmbed actor without
 
 **Icon colors** uses Clutter’s desaturation effect on the XApp image holder and the XEmbed clone. This keeps changes in brightness within the original artwork and leaves the recording indicator, labels and controls outside the effect. The X11 tests send settings notifications and measure RGB channel differences in both views, including after artwork changes and moves.
 
-The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland disabled. It verifies XApp registration, the management page, visibility changes, artwork updates, color effect placement after a reload and the absence of an XEmbed dispatcher. It does not exercise native Wayland pointer input or mixed-scale displays.
+The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland disabled. It verifies XApp registration, the management page, visibility changes, artwork updates, color effect placement after a reload and the absence of an XEmbed dispatcher. It sends pointer input through the compositor window to click a panel icon and drag a grid icon onto the panel. Native Wayland input and mixed-scale displays still need manual testing.
 
 ## Assets and translations
 
@@ -53,7 +57,9 @@ icon.savev("smart-tray@miknatr/files/smart-tray@miknatr/icon.png", "png", [], []
 PY
 ```
 
-Use the UUID gettext domain, complete strings and `ngettext` for plurals. The upstream tool extracts metadata and settings as well as JavaScript. Regenerate the template from the standalone repository root using a separate upstream checkout. Install Cinnamon’s `cinnamon-xlet-makepot`, Python polib and gettext first.
+Use the UUID gettext domain, complete strings and `ngettext` for plurals. The upstream tool extracts metadata and settings as well as JavaScript. Regenerate the template from the standalone repository root using a separate upstream checkout. Install Cinnamon’s `cinnamon-xlet-makepot`, Python polib, intltool and gettext first.
+
+Keep one [catalog](smart-tray@miknatr/files/smart-tray@miknatr/po/) per locale. Match the filename to the gettext language code, such as `pt.po` or `pt_BR.po`, and preserve the `%s` and `%d` placeholders. The local installer compiles all catalogs with `msgfmt`. With a custom `XDG_DATA_HOME`, it also installs copies in `~/.local/share/locale` for Cinnamon settings. Keep compiled files out of the submission. Run `tests/check.sh` to compare each catalog with the template and check installation, language headers and plural forms.
 
 ```sh
 upstream=$(mktemp -d)

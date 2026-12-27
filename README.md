@@ -20,6 +20,10 @@ In **Applets**, remove **System Tray**, **XApp Status Applet** and **Tray Overfl
 
 The installer copies the runtime into `${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets/smart-tray@miknatr/`. It requires no sudo, leaves the panel layout alone and makes no desktop calls by default.
 
+Smart Tray follows your desktop language and falls back to English. It includes [translations](smart-tray@miknatr/files/smart-tray@miknatr/po/) for Chinese (Simplified and Traditional), Czech, Dutch, French, German, Greek, Hungarian, Italian, Japanese, Korean, Polish, Portuguese (Portugal and Brazil), Russian, Spanish, Swedish, Turkish and Ukrainian.
+
+For a translated interface, install `gettext` before running `./install.sh`. If `msgfmt` is missing, the installer skips translation compilation. You can rerun it after installing `gettext`.
+
 ### Switch from an earlier Smart Tray UUID
 
 Cinnamon treats `smart-tray@miknatr` as a separate applet. Before adding it to the panel, run the following command from the new checkout to keep your hidden icons, pinned icons and saved order.
@@ -42,11 +46,15 @@ Profiles live under `${XDG_CONFIG_HOME:-$HOME/.config}/cinnamon/spices/`. Existi
 | --- | --- |
 | Click the arrow | Open the grid. Click, double-click, right-click or scroll on an icon as its app allows. |
 | Choose **Manage icons** | Toggle **Show on panel** for each app. Use **×** under **Not running** to forget a saved choice and position. |
-| Drag with the left button | Swap two icons on the panel or in the grid. No modifier key is needed. |
+| Drag with the left button | Swap two icons on the panel or in the grid. Press **Esc** during a drag to cancel it. |
 | Drop on the arrow | Hide the dragged icon. Drag it back onto the tray to pin it. |
 | Right-click the arrow | Show or hide all icons, forget inactive apps, or open **Configure**. |
 
-New apps appear first in their group. Returning apps recover their slots even if you swapped other icons while they were closed. Apps sharing one identifier share a preference and position. Settings include hiding new icons, a custom panel button, the count, hover delays, icon size and maximum columns. Short menus fit their contents. Long lists and grids scroll at 75% of the current monitor height.
+With the popup open, press **Tab** to focus the first hidden icon. Use **Tab**, **Shift+Tab** or the arrow keys to move. **F6** switches between the popup and the panel. **Enter** (including keypad Enter) or **Space** activates the focused icon like a left-click. **Esc** closes the popup.
+
+New apps appear first in their group. **Hide new icons by default** puts an app in the grid the first time Smart Tray sees it. Switching this option on or off leaves known apps where they are. Returning apps recover their slots even if you swapped other icons while they were closed. Apps sharing one identifier share a preference and position.
+
+You can customize the panel button, count, hover delays, icon size and maximum columns. Short menus fit their contents. Long lists and grids scroll at 75% of the current monitor height.
 
 | Hidden icons | Manage icons |
 | --- | --- |
@@ -81,10 +89,12 @@ An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any 
 
 ## Compatibility and troubleshooting
 
-- **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. A nested Wayland test covers XApp icons, visibility and reloads with XEmbed disabled. Native Wayland pointer input and mixed-scale monitors still need testing.
-- **Missing or duplicate icons** can indicate competing trays. Smart Tray yields XEmbed to System Tray and XApp icons to XApp Status Applet or Tray Overflow when configured together. Cinnamon may also dedicate an icon to a separate network or sound applet. After switching, restart the affected app if it hasn’t registered again.
+- **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. A nested Wayland test covers XApp clicks, dragging, visibility and reloads with Xwayland disabled. Native Wayland pointer input and mixed-scale monitors still need testing.
+- **Missing or duplicate icons** can indicate competing trays. Smart Tray yields XEmbed to a running System Tray and XApp icons to a running XApp Status Applet or Tray Overflow. Cinnamon may also dedicate an icon to a separate network or sound applet. After switching, restart the affected app if it hasn’t registered again.
+- **Forget inactive apps** skips entries under **Not managed by Smart Tray**. Smart Tray keeps these settings until it can tell whether the apps are running. This includes saved XEmbed icons on Wayland.
 - **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the user's XDG data directory and standard Steam and Flatpak paths for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID. The automated test uses a simulated shortcut and prefix. A separate check with Battle.net confirmed grid scaling and the right-click menu on X11 at 2×.
 - **Unnamed icons** may be waiting for a stable name. Restricted process information, shared launchers or changing titles can make recognition across restarts unreliable. Temporary IDs are kept in memory. Use **Manage icons** to forget stale IDs after closing the app.
+- **Sharing settings** can reveal app identifiers. Review the exported file first, especially if you used an earlier build that could save window titles.
 - **Diagnostics** are off by default. Enable them under **Configure** and inspect Looking Glass. Smart Tray’s own diagnostics omit names, paths and IDs. Other desktop components may log them. Review logs before sharing.
 
 See [development and review notes](DEVELOPMENT.md) for privacy details, tests, translations and upstream references.

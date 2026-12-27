@@ -9,6 +9,7 @@ const Mainloop = imports.mainloop;
 const Cinnamon = imports.gi.Cinnamon;
 const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
+const Atk = imports.gi.Atk;
 const Gtk = imports.gi.Gtk;
 const XApp = imports.gi.XApp;
 const Gio = imports.gi.Gio;
@@ -17,8 +18,9 @@ const Pango = imports.gi.Pango;
 
 // Cinnamon 6.6 scales file textures internally. From 6.8 the caller
 // requests pixels and sizes the resulting actor in stage coordinates.
+// The stock tray also applies the UI scale to the recorder from 6.8.
 const [major, minor] = imports.misc.config.PACKAGE_VERSION.split(".").map(Number);
-const FILE_SIZE_IN_PIXELS = major > 6 || (major === 6 && minor >= 8);
+const EXPLICIT_ICON_SCALING = major > 6 || (major === 6 && minor >= 8);
 
 // Keep the effect on our view so artwork updates retain it. Leave labels,
 // hover backgrounds, the recording indicator and Cinnamon's X11 source alone.
@@ -28,6 +30,53 @@ function setGrayscale(actor, mode, inOverflow) {
     if (enabled === !!actor.get_effect(name)) return;
     if (enabled) actor.add_effect_with_name(name, new Clutter.DesaturateEffect({factor: 1.0}));
     else actor.remove_effect_by_name(name);
+}
+
+function isPlainKey(event) {
+    let mods = Clutter.ModifierType;
+    // Caps Lock and Num Lock must not disable keyboard activation.
+    return !(Cinnamon.get_event_state(event) & ~(mods.LOCK_MASK | mods.MOD2_MASK));
+}
+
+// Keep pointer events with TrayDrag. Only the focused control handles keys.
+function enableKeyboard(actor, applet, activate) {
+    actor.can_focus = !global.settings.get_boolean("panel-edit-mode");
+    actor.accessible_role = Atk.Role.PUSH_BUTTON;
+    actor.connect("key-press-event", (_, event) => {
+        let key = event.get_key_symbol();
+        if (key !== Clutter.KEY_Return && key !== Clutter.KEY_KP_Enter && key !== Clutter.KEY_space)
+            return Clutter.EVENT_PROPAGATE;
+        if (!isPlainKey(event)) return Clutter.EVENT_PROPAGATE;
+        if (actor.can_focus && !applet.drag.active && !applet._handoff &&
+            !(event.get_flags() & Clutter.EventFlags.FLAG_REPEATED))
+            activate(event.get_time());
+        return Clutter.EVENT_STOP;
+    });
+}
+
+function enableIconKeyboard(icon) {
+    let {actor, applet} = icon;
+    actor.connect("key-focus-in", () => {
+        if (!icon.inOverflow) return;
+        let adjustment = applet.popup.gridScroll.get_vscroll_bar().get_adjustment();
+        adjustment.clamp_page(actor.y, actor.y + actor.height);
+    });
+    enableKeyboard(actor, applet, time => {
+        // Feed the existing click paths directly, never inject a desktop click.
+        if (icon._pressedButton) return;
+        if (!icon.inOverflow && applet.menu.isOpen) applet.closeOverflow();
+        let [x, y] = actor.get_transformed_position();
+        let [w, h] = actor.get_transformed_size();
+        let button = type => {
+            let event = Clutter.Event.new(type);
+            event.set_time(time);
+            event.set_button(Clutter.BUTTON_PRIMARY);
+            event.set_coords(x + w / 2, y + h / 2);
+            if (type === Clutter.EventType.BUTTON_RELEASE) event.set_state(Clutter.ModifierType.BUTTON1_MASK);
+            return event;
+        };
+        icon.click(button(Clutter.EventType.BUTTON_PRESS), button(Clutter.EventType.BUTTON_RELEASE));
+    });
 }
 
 /* ------------------------------------------------------------------------
@@ -46,7 +95,6 @@ var RecorderIcon = class RecorderIcon {
         });
 
         this.icon_holder = new St.Bin();
-        this.iconSize = this.applet.getPanelIconSize(St.IconType.FULLCOLOR);
         this.actor.add_actor(this.icon_holder);
 
         this._indicator = new St.DrawingArea();
@@ -81,8 +129,9 @@ var RecorderIcon = class RecorderIcon {
     refresh() {
         let vertical = this.applet.orientation == St.Side.LEFT || this.applet.orientation == St.Side.RIGHT;
         this.actor.vertical = vertical;
-        this.iconSize = this.applet.getPanelIconSize(St.IconType.FULLCOLOR);
-        this._indicator.set_size(this.iconSize, this.iconSize);
+        let size = this.applet.getPanelIconSize(St.IconType.FULLCOLOR);
+        if (EXPLICIT_ICON_SCALING) size *= global.ui_scale;
+        this._indicator.set_size(size, size);
         this._indicator.queue_repaint();
     }
 
@@ -119,6 +168,7 @@ var TrayIcon = class TrayIcon {
             y_expand: true
         });
 
+        enableIconKeyboard(this);
         this.icon_holder = new St.Bin();
         this.label = new St.Label({ "y-align": St.Align.END });
         this.actor.add_actor(this.icon_holder);
@@ -143,7 +193,7 @@ var TrayIcon = class TrayIcon {
         this.actor.connect("button-release-event", (_, e) => this._onButtonRelease(e));
         this.actor.connect("scroll-event", (a, e) => this._onScroll(a, e));
         this.actor.connect("enter-event", () => { this._tooltip.preventShow = false; });
-        if (FILE_SIZE_IN_PIXELS) {
+        if (EXPLICIT_ICON_SCALING) {
             this.actor.connect("resource-scale-changed", () => {
                 if (this._fileScale && this._fileScale !== this.actor.get_resource_scale())
                     this._setIconName(this.proxy.icon_name);
@@ -227,9 +277,9 @@ var TrayIcon = class TrayIcon {
 
         let isFile = iconName.includes("/");
         if (isFile && type !== St.IconType.SYMBOLIC) {
-            let scale = FILE_SIZE_IN_PIXELS ? this.actor.get_resource_scale() : 1;
+            let scale = EXPLICIT_ICON_SCALING ? this.actor.get_resource_scale() : 1;
             this._fileScale = scale;
-            let pixels = FILE_SIZE_IN_PIXELS ? Math.round(size * global.ui_scale * scale) : size;
+            let pixels = EXPLICIT_ICON_SCALING ? Math.round(size * global.ui_scale * scale) : size;
             this._loaderHandle = St.TextureCache.get_default().load_image_from_file_async(
                 iconName,
                 // In a horizontal panel the image may be wider than tall.
@@ -396,6 +446,7 @@ var LegacyIcon = class LegacyIcon {
             reactive: !global.settings.get_boolean("panel-edit-mode"),
             track_hover: true, child: this.slot
         });
+        enableIconKeyboard(this);
         this._wasReactive = entry.legacy.reactive;
         this._opacity = entry.legacy.opacity;
         entry.legacy.reactive = false;
@@ -404,6 +455,8 @@ var LegacyIcon = class LegacyIcon {
         this.slot.connect("notify::mapped", () => this._queuePosition());
         this.actor.connect("event", (_, event) => {
             let type = event.type();
+            if (type === Clutter.EventType.KEY_PRESS || type === Clutter.EventType.KEY_RELEASE)
+                return Clutter.EVENT_PROPAGATE;
             // The grid can scroll without changing the slot's local allocation.
             if (type === Clutter.EventType.ENTER) this._positionWindow();
             if (applet.drag.handleEvent(entry, event)) return Clutter.EVENT_STOP;
@@ -484,6 +537,7 @@ var LegacyIcon = class LegacyIcon {
     }
 
     click(press, release) {
+        this._positionWindow();
         if (this.inOverflow) this.applet.handOff(this.entry);
         this.entry.legacy.handle_event(Clutter.EventType.BUTTON_PRESS, press);
         this.entry.legacy.handle_event(Clutter.EventType.BUTTON_RELEASE, release);

@@ -4,6 +4,7 @@
 // Smart Tray is derived from Tray Overflow 2.1 and the Cinnamon tray applets.
 
 const Applet = imports.ui.applet;
+const AppletManager = imports.ui.appletManager;
 const Settings = imports.ui.settings;
 const Main = imports.ui.main;
 const Tooltips = imports.ui.tooltips;
@@ -30,14 +31,15 @@ const BUTTON_ICONS = {
 
 // How long an icon may stay unidentified before it is shown under its name.
 const SETTLE_TIMEOUT_MS = 3000;
+const PLACEMENT_KEYS = ["hidden-list", "shown-list", "icon-order"];
 
 // Use the native importer on 6.8. The 6.6 loader injects its own local
 // resolver and clears its cache on reload. imports.applets keeps stale code.
 const Me = imports.ui.extension.getCurrentExtension?.();
 const loadModule = Me ? name => Me.imports[name] : require;
-const {AppNames, isPending, prettyName, isProgramId, isUnstableName, sortableName,
+const {AppNames, isPending, prettyName, isProgramId, isUnstableName, nativeId, sortableName,
        buildTrayProgramMap, legacyName, isBattleNet} = loadModule("identity");
-const {RecorderIcon, TrayIcon, LegacyIcon} = loadModule("icons");
+const {RecorderIcon, TrayIcon, LegacyIcon, enableKeyboard, isPlainKey} = loadModule("icons");
 const {TrayPopup} = loadModule("popup");
 const {TrayDrag} = loadModule("drag");
 
@@ -53,7 +55,7 @@ class SmartTrayApplet extends Applet.Applet {
         this.actor.set_important(true);
 
         this.settings = new Settings.AppletSettings(this, this.uuid, instanceId);
-        this.settings.bind("hide-new-icons", "hideNewIcons", () => this._onHideNewChanged());
+        this.settings.bind("hide-new-icons", "hideNewIcons", null);
         this.settings.bind("icon-color-mode", "iconColorMode", () => {
             for (let entry of Object.values(this.entries)) entry.icon?.updateColors();
         });
@@ -78,15 +80,32 @@ class SmartTrayApplet extends Applet.Applet {
 
         this.signals = new SignalManager.SignalManager(null);
 
+        // Cinnamon recreates generic arrays on every profile reload. Compare
+        // their contents and apply all changes once, after the last key.
+        let placementChanged = false;
+        for (let key of PLACEMENT_KEYS) {
+            this.signals.connect(this.settings, "changed::" + key, (_, name, before, after) => {
+                if (JSON.stringify(before) !== JSON.stringify(after)) placementChanged = true;
+            });
+        }
+        this.signals.connect(this.settings, "settings-changed", () => {
+            if (!placementChanged) return;
+            placementChanged = false;
+            this._placeAll({rememberOrder: false});
+        });
+
         // Panel: [^] [visible icons ...] [recording indicator]
         let vertical = orientation == St.Side.LEFT || orientation == St.Side.RIGHT;
         this.manager_container = new St.BoxLayout({ vertical: vertical, style: vertical ? VERTICAL_STYLE : HORIZONTAL_STYLE });
+        this.manager_container.add_style_class_name("smart-tray-panel");
+        global.focus_manager.add_group(this.manager_container);
         this.actor.add_actor(this.manager_container);
 
         // The panel button: icon, plus optionally the number of hidden icons.
         this._chevronIcon = new St.Icon({ icon_type: St.IconType.SYMBOLIC });
         this._chevronCount = new St.Label({ style_class: "applet-label", y_align: Clutter.ActorAlign.CENTER, visible: false });
         this._chevron = new St.BoxLayout({ style_class: "applet-box", reactive: true, track_hover: true });
+        enableKeyboard(this._chevron, this, () => this.menu.toggle());
         this._chevron.add_actor(this._chevronIcon);
         this._chevron.add_actor(this._chevronCount);
         this._chevron.connect("enter-event", () => this._onChevronEnter());
@@ -117,6 +136,7 @@ class SmartTrayApplet extends Applet.Applet {
         try {
             this.signals.connect(Cinnamon.AppSystem.get_default(), "installed-changed", () => {
                 this._appNames.invalidate();
+                for (let entry of Object.values(this.entries)) this._updateIconName(entry);
                 this.popup.refresh();
             });
         } catch (e) { /* ignore */ }
@@ -129,6 +149,13 @@ class SmartTrayApplet extends Applet.Applet {
             return entry?.name || this._appNames.lookup(role) || legacyName(role, "") || role;
         }
         return this._appNames.lookup(id) || prettyName(id);
+    }
+
+    _updateIconName(entry) {
+        if (!entry.icon) return;
+        let native = entry.proxy?.name?.trim();
+        let name = isUnstableName(native) ? entry.name : prettyName(native);
+        entry.icon.actor.accessible_name = name?.trim() || this._displayName(entry.id).trim() || prettyName("untitled");
     }
 
     _log(msg) {
@@ -174,7 +201,7 @@ class SmartTrayApplet extends Applet.Applet {
     }
 
     _forgetId(id) {
-        for (let key of ["hidden-list", "shown-list", "icon-order"]) {
+        for (let key of PLACEMENT_KEYS) {
             let list = this._getList(key);
             if (list.includes(id)) this.settings.setValue(key, list.filter(n => n !== id));
         }
@@ -204,20 +231,20 @@ class SmartTrayApplet extends Applet.Applet {
         this._placeAll();
     }
 
-    _onHideNewChanged() {
-        if (!this.hideNewIcons) return;
-        for (let entry of Object.values(this.entries)) {
-            if (entry.settled && !isPending(entry.id) && !this._hasSettings(entry.id)) this._setHidden(entry.id, true);
-        }
-    }
-
     /* ---------- icons coming and going ---------- */
 
     // Cinnamon owns these actors. Like systray@cinnamon.org, detach them
     // before redisplay and let the dispatcher manage the X11 selection.
     on_applet_added_to_panel() {
-        this.signals.connect(global.settings, "changed::enabled-applets", () => this._syncTrays());
-        this._syncTrays();
+        // Check instances after Cinnamon has updated the panels and applets.
+        // A newly enabled applet can also finish loading asynchronously.
+        let sync = () => this._syncTrays();
+        this.signals.connect_after(global.settings, "changed::enabled-applets", sync);
+        this.signals.connect_after(global.settings, "changed::panels-enabled", sync);
+        this.signals.connect(Main.layoutManager, "monitors-changed", sync);
+        this.signals.connect(imports.ui.extension.Type.APPLET, "extension-loaded", sync);
+        this.signals.connect(imports.ui.extension.Type.APPLET, "extension-unloaded", sync);
+        sync();
     }
 
     _clearLegacy() {
@@ -230,9 +257,12 @@ class SmartTrayApplet extends Applet.Applet {
     }
 
     _syncTrays() {
-        let enabled = global.settings.get_strv("enabled-applets").map(item => item.split(":")[3]?.replace(/^!/, ""));
-        if (this._removed || !enabled.includes(this.uuid)) return;
-        let other = enabled.includes("xapp-status@cinnamon.org") || enabled.includes("tray-overflow@electricar");
+        if (this._removed) return;
+        // Cinnamon keeps definitions for panels on disconnected monitors.
+        let running = uuid => AppletManager.getRunningInstancesForUuid(uuid).length > 0;
+        let stock = running("systray@cinnamon.org");
+        let other = running("xapp-status@cinnamon.org") || running("tray-overflow@electricar");
+        this.popup.notice.visible = other || stock;
         if (this._otherXApp !== other) {
             this._otherXApp = other;
             if (this._recorder) this._recorder.actor.visible = !other && Main.screenRecorder.recording;
@@ -242,7 +272,6 @@ class SmartTrayApplet extends Applet.Applet {
         // A Cinnamon.TrayIcon can only have one parent. Leave it with
         // System Tray until that applet is removed.
         if (Meta.is_wayland_compositor() || !Main.statusIconDispatcher) return;
-        let stock = enabled.includes("systray@cinnamon.org");
         if (stock && this.dispatcher) {
             this.signals.disconnect(null, this.dispatcher);
             this.dispatcher = null;
@@ -263,6 +292,7 @@ class SmartTrayApplet extends Applet.Applet {
                 isBattleNet(role, entry.lookup).then(found => {
                     if (!found || this._removed || this._legacy.get(icon) !== entry) return;
                     entry.name = "Battle.net";
+                    this._updateIconName(entry);
                     this.popup.refresh();
                 }).catch(() => this._log("Steam lookup failed"));
             }
@@ -368,20 +398,19 @@ class SmartTrayApplet extends Applet.Applet {
 
     _identify(entry) {
         entry.role = (entry.proxy.name || "").toLowerCase();
+        this._updateIconName(entry);
 
         // Known program: renames don't change anything.
         if (entry.progId) return;
 
+        entry.nativeId = nativeId(entry.role);
         entry.idSeq++;
         entry.waitingForMap = false;
 
         if (!entry.settled && !entry.settleTimer) {
             entry.settleTimer = Mainloop.timeout_add(SETTLE_TIMEOUT_MS, () => {
                 entry.settleTimer = 0;
-                if (!entry.settled) {
-                    let id = isUnstableName(entry.role) ? ":pending-" + this._nextKey++ : entry.role;
-                    this._settle(entry, id);
-                }
+                if (!entry.settled) this._settle(entry, entry.nativeId || ":pending-" + this._nextKey++);
                 return GLib.SOURCE_REMOVE;
             });
         }
@@ -414,8 +443,8 @@ class SmartTrayApplet extends Applet.Applet {
             // A later verified program ID can still replace it.
             let program = map.get(name);
             if (program) this._settle(entry, program);
-            else if ((!entry.id || isPending(entry.id)) && !isUnstableName(entry.role))
-                this._settle(entry, entry.role);
+            else if ((!entry.id || isPending(entry.id)) && entry.nativeId)
+                this._settle(entry, entry.nativeId);
         }
     }
 
@@ -433,8 +462,9 @@ class SmartTrayApplet extends Applet.Applet {
         }
         entry.settled = true;
 
-        if (!isPending(id) && !this._hasSettings(id) &&
-            (entry.pendingHidden !== undefined || this.hideNewIcons)) {
+        // Check for a saved slot after ID migration and before _place adds one.
+        let hideNew = this.hideNewIcons && !this._getList("icon-order").includes(id);
+        if (!isPending(id) && !this._hasSettings(id) && (entry.pendingHidden !== undefined || hideNew)) {
             let key = entry.pendingHidden === false ? "shown-list" : "hidden-list";
             this.settings.setValue(key, [...this._getList(key), id]);
         }
@@ -452,7 +482,8 @@ class SmartTrayApplet extends Applet.Applet {
         let order = this._getList("icon-order");
 
         if (isProgramId(newId)) {
-            let labels = new Set([prettyName(newId), entry.role, prettyName(entry.role)]);
+            let labels = new Set([prettyName(newId)]);
+            if (entry.nativeId) labels.add(prettyName(entry.nativeId));
             let known = new Set([...this._getList("hidden-list"), ...this._getList("shown-list"), ...order]);
             leftovers = Array.from(known).filter(id =>
                 id !== newId && id !== oldId && !isPending(id) && !isProgramId(id) && !id.startsWith("xembed:") &&
@@ -490,7 +521,7 @@ class SmartTrayApplet extends Applet.Applet {
         }
     }
 
-    _place(entry) {
+    _place(entry, {rememberOrder = true} = {}) {
         let where = "none";
         if (entry.settled && (entry.legacy || !this._otherXApp) && !this._ignoredByOtherApplet(entry)) {
             where = this._isHidden(entry.id) ? "overflow" : "panel";
@@ -505,10 +536,12 @@ class SmartTrayApplet extends Applet.Applet {
             return;
         }
 
-        let order = this._getList("icon-order");
-        if (!isPending(entry.id) && !order.includes(entry.id))
-            this.settings.setValue("icon-order", [entry.id, ...order]);
+        if (rememberOrder && !isPending(entry.id)) {
+            let order = this._getList("icon-order");
+            if (!order.includes(entry.id)) this.settings.setValue("icon-order", [entry.id, ...order]);
+        }
         if (!entry.icon) entry.icon = entry.legacy ? new LegacyIcon(this, entry) : new TrayIcon(this, entry);
+        this._updateIconName(entry);
         let actor = entry.icon.actor;
         let target = where === "panel" ? this.manager_container : this.popup.grid;
         let parent = actor.get_parent();
@@ -521,8 +554,8 @@ class SmartTrayApplet extends Applet.Applet {
         }
     }
 
-    _placeAll() {
-        for (let entry of Object.values(this.entries)) this._place(entry);
+    _placeAll(options) {
+        for (let entry of Object.values(this.entries)) this._place(entry, options);
         this._afterPlacementChange();
     }
 
@@ -627,7 +660,31 @@ class SmartTrayApplet extends Applet.Applet {
         icon.icon_name = name;
     }
 
-    /* ---------- open on hover, close when the pointer leaves ---------- */
+    /* ---------- popup input ---------- */
+
+    // Cinnamon calls this filter only while a menu has the grab.
+    menuEventFilter(event) {
+        if (!this.menu.isOpen) return false;
+        let panel = this.manager_container;
+        if (event.type() === Clutter.EventType.BUTTON_PRESS) {
+            // Pinned icons are in the menu's focus scope, but clicking one should
+            // still dismiss the popup without activating the app.
+            let source = event.get_source();
+            if (!panel.contains(source) || this._chevron.contains(source)) return false;
+            this.closeOverflow();
+            return true;
+        }
+        if (event.type() !== Clutter.EventType.KEY_PRESS || this.drag.active || !isPlainKey(event)) return false;
+        let onPanel = panel.contains(event.get_source());
+        if (onPanel && event.get_key_symbol() === Clutter.KEY_Escape) {
+            this.closeOverflow();
+            return true;
+        }
+        if (event.get_key_symbol() !== Clutter.KEY_F6) return false;
+        if (onPanel) this.menu.actor.navigate_focus(null, Gtk.DirectionType.TAB_FORWARD, false);
+        else panel.navigate_focus(this._chevron, Gtk.DirectionType.TAB_FORWARD, true);
+        return true;
+    }
 
     _onChevronEnter() {
         if (this.drag.active || !this.openOnHover || this.menu.isOpen || global.settings.get_boolean("panel-edit-mode")) return;
@@ -663,7 +720,9 @@ class SmartTrayApplet extends Applet.Applet {
                 this._leaveId = 0;
                 return GLib.SOURCE_REMOVE;
             }
-            if (this._handoff || this.drag.active) {
+            let focus = global.stage.key_focus;
+            if (this._handoff || this.drag.active || (focus && focus !== this.menu.actor &&
+                (this.menu.actor.contains(focus) || this.manager_container.contains(focus)))) {
                 outsideSince = 0;
                 return GLib.SOURCE_CONTINUE;
             }
@@ -703,13 +762,14 @@ class SmartTrayApplet extends Applet.Applet {
 
     _onPanelEditModeChanged() {
         let reactive = !global.settings.get_boolean("panel-edit-mode");
+        this._chevron.can_focus = reactive;
         if (!reactive) {
             this.drag.cancel();
             this._cancelHoverOpen();
             this.closeOverflow();
         }
         for (let entry of Object.values(this.entries)) {
-            if (entry.icon) entry.icon.actor.reactive = reactive;
+            if (entry.icon) entry.icon.actor.can_focus = entry.icon.actor.reactive = reactive;
         }
     }
 
@@ -878,6 +938,7 @@ class SmartTrayApplet extends Applet.Applet {
 
     on_applet_removed_from_panel() {
         this._removed = true;
+        global.focus_manager.remove_group(this.manager_container);
         this._cancel.cancel();
         this.drag.cancel();
         this.closeOverflow();

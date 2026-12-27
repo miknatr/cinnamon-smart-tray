@@ -90,6 +90,21 @@ function isUnstableName(name) {
         /statusnotifieritem-\d+-\d+$/i.test(name);
 }
 
+// XApp's Name can be a window title. Accept a compact app identifier
+// only when it accounts for the whole name.
+function nativeId(name) {
+    if (isUnstableName(name) || isPending(name) || !/\p{L}/u.test(name) ||
+        !/^[\p{L}0-9._+-]+$/u.test(name)) return null;
+
+    // A filename can look like a dotted app ID. Check the suffix against
+    // the local MIME database without opening the file.
+    if (name.includes(".") && !name.endsWith(".desktop") && stripExtension(name) === name) {
+        let [type] = Gio.content_type_guess(name, null);
+        if (!Gio.content_type_is_unknown(type)) return null;
+    }
+    return name;
+}
+
 function prettyName(id) {
     let n = id || "";
     if (n.startsWith("xembed:")) return n.substring(7);

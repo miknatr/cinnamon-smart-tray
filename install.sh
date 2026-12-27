@@ -19,7 +19,8 @@ done
 
 uuid=smart-tray@miknatr
 src="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/$uuid/files/$uuid"
-dest="${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets/$uuid"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+dest="$data/cinnamon/applets/$uuid"
 profiles="${XDG_CONFIG_HOME:-$HOME/.config}/cinnamon/spices"
 profile="$profiles/$uuid/$uuid.json"
 legacy_profiles="$HOME/.cinnamon/configs"
@@ -43,13 +44,35 @@ previous_smart_tray() {
     printf '%s\n' "$found"
 }
 
+install_translations() (
+    shopt -s nullglob
+    install -m 644 "$src/po/$uuid.pot" "$src"/po/*.po "$dest/po/"
+    if ! command -v msgfmt >/dev/null; then
+        echo 'msgfmt not found. Install gettext and rerun ./install.sh to enable translations.' >&2
+        return
+    fi
+
+    compiled=$(mktemp)
+    trap 'rm -f -- "$compiled"' EXIT
+    for po in "$src"/po/*.po; do
+        file=${po##*/}
+        catalog="locale/${file%.po}/LC_MESSAGES/$uuid.mo"
+        msgfmt --check -o "$compiled" "$po"
+        install -Dm 644 "$compiled" "$data/$catalog"
+        # Cinnamon's applet manager and settings always look in ~/.local/share/locale.
+        if [[ ! "$data" -ef "$HOME/.local/share" ]]; then
+            install -Dm 644 "$compiled" "$HOME/.local/share/$catalog"
+        fi
+    done
+)
+
 if [[ -L $dest ]]; then
     echo "The installation directory is a symbolic link. Move it aside first." >&2
     exit 1
 fi
 install -d "$dest/po"
 install -m 644 "$src/"{*.js,*.json,stylesheet.css,icon.png,LICENSE} "$dest/"
-install -m 644 "$src/po/$uuid.pot" "$dest/po/"
+install_translations
 echo 'Installed Smart Tray.'
 
 if [[ -n $migrate ]]; then
