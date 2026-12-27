@@ -17,11 +17,14 @@ class TrayDrag {
     handleEvent(entry, event) {
         let type = event.type();
         if (type === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1) {
-            if (this.active) return Clutter.EVENT_STOP;
+            let device = event.get_device();
+            if (!device || device.get_grabbed_actor()) return Clutter.EVENT_STOP;
+            if (this.active) this.cancel();
+            this.applet._cancelHoverOpen();
             this.entry = entry;
             this.press = event.copy();
             this.threshold = Gtk.Settings.get_default().gtk_dnd_drag_threshold * global.ui_scale;
-            this.device = event.get_device();
+            this.device = device;
             this.device.grab(entry.icon.actor);
             return Clutter.EVENT_STOP;
         }
@@ -74,7 +77,7 @@ class TrayDrag {
         let hit = actor => app._pointerInside(actor, x, y);
         if (!this.entry.icon.inOverflow && hit(app._chevron))
             return {hidden: true, actor: app._chevron};
-        let hidden = app.menu.isOpen && hit(app.popup.grid);
+        let hidden = app.menu.isOpen && app.popup.home.visible && hit(app.popup.gridScroll) && hit(app.popup.grid);
         if (!hidden && !hit(app.manager_container)) return null;
         for (let e of Object.values(app.entries)) {
             if (e.icon && e.icon.inOverflow === hidden && e.icon.isVisible && hit(e.icon.actor))
@@ -94,7 +97,7 @@ class TrayDrag {
     cancel() {
         if (!this.entry) return;
         this._clearHighlight();
-        this.device.ungrab();
+        if (this.device.get_grabbed_actor() === this.entry.icon.actor) this.device.ungrab();
         if (this.clone) this.clone.destroy();
         this.clone = this.entry = this.device = this.press = null;
     }

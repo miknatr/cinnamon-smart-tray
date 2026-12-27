@@ -96,7 +96,7 @@
         "type": "switch",
         "default": false,
         "description": "Write details to the log (Looking Glass)",
-        "tooltip": "Log tray icon names and placement in Looking Glass."
+        "tooltip": "Log tray events without app names or identifiers."
     },
     "head-reset": {
         "type": "header",

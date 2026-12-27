@@ -7,23 +7,26 @@ const Cinnamon = imports.gi.Cinnamon;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 
+const {_} = require("./i18n");
 const XAPP_PREFIX = "org.x.statusicon.";
 
-// Relayed tray icons start without a name; they share this id until we know
-// which app they belong to.
-const UNTITLED = "untitled";
+// Each unidentified icon gets a session-only key. Older profiles used
+// "untitled" for all of them.
+function isPending(id) {
+    return id === "untitled" || !!id?.startsWith(":pending-");
+}
 
-// Programs that only run an app; the app itself is found in comm/cmdline.
-const GENERIC_EXES = ["electron", "node", "python", "python3", "java", "bash", "sh", "env", "bwrap"];
+// Launchers may run several unrelated apps. Never identify one by its arguments.
+const GENERIC_EXES = ["electron", "node", "python", "python3", "java", "bash", "sh", "env", "bwrap", "xdg-dbus-proxy", "flatpak"];
 
 function decode(bytes) {
     if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
     return imports.byteArray.toString(bytes);
 }
 
-function readFile(path) {
+function readFile(path, cancel) {
     return new Promise(resolve => {
-        Gio.File.new_for_path(path).load_contents_async(null, (file, res) => {
+        Gio.File.new_for_path(path).load_contents_async(cancel, (file, res) => {
             try {
                 let [ok, contents] = file.load_contents_finish(res);
                 resolve(ok ? contents : null);
@@ -34,10 +37,10 @@ function readFile(path) {
     });
 }
 
-function readLink(path) {
+function readLink(path, cancel) {
     return new Promise(resolve => {
         Gio.File.new_for_path(path).query_info_async("standard::symlink-target",
-            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, null, (file, res) => {
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, GLib.PRIORITY_DEFAULT, cancel, (file, res) => {
                 try {
                     resolve(file.query_info_finish(res).get_symlink_target());
                 } catch (e) {
@@ -47,12 +50,12 @@ function readLink(path) {
     });
 }
 
-function dbusCall(bus, path, iface, method, params, replyType) {
+function dbusCall(cancel, bus, path, iface, method, params, replyType) {
     return new Promise(resolve => {
         try {
             Gio.DBus.session.call(bus, path, iface, method, params,
                 replyType ? new GLib.VariantType(replyType) : null,
-                Gio.DBusCallFlags.NONE, 1000, null, (conn, res) => {
+                Gio.DBusCallFlags.NO_AUTO_START, 1000, cancel, (conn, res) => {
                     try {
                         resolve(conn.call_finish(res).deep_unpack());
                     } catch (e) {
@@ -81,7 +84,8 @@ function isProgramId(id) {
 
 // Names that are only a temporary D-Bus connection, never stored.
 function isUnstableName(name) {
-    return name.startsWith(":") || /statusnotifieritem-\d+-\d+$/i.test(name);
+    return !name || name.length > 255 || /^:|[\/\x00-\x1f]/.test(name) ||
+        /statusnotifieritem-\d+-\d+$/i.test(name);
 }
 
 function prettyName(id) {
@@ -92,7 +96,7 @@ function prettyName(id) {
         let parts = n.substring(8).split(".");
         return parts[parts.length - 1];           // dev.vencord.vesktop -> vesktop
     }
-    if (n === UNTITLED) return "Unnamed icon";
+    if (isPending(n)) return _("Unnamed icon");
     if (n.toLowerCase().startsWith(XAPP_PREFIX)) return n.substring(XAPP_PREFIX.length);
     return n;
 }
@@ -149,7 +153,7 @@ class AppNames {
     }
 
     lookup(id) {
-        if (!id || id === UNTITLED) return null;
+        if (!id || isPending(id)) return null;
         if (!this._index) this._build();
 
         if (id.startsWith("flatpak:")) return this._index.get("id:" + id.substring(8)) || null;
@@ -168,123 +172,94 @@ class AppNames {
  * "flatpak:dev.vencord.vesktop").
  * ---------------------------------------------------------------------- */
 
-async function pidForBusName(busName) {
-    let m = busName.match(/statusnotifieritem-(\d+)-\d+$/i);
-    if (m) return parseInt(m[1]);
+// Only inspect the owner of a matching, registered StatusNotifierItem.
+// An icon name, including a PID-looking suffix, is untrusted display data.
+async function programId(bus, cancel) {
+    let reply = await dbusCall(cancel, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "GetConnectionUnixProcessID", new GLib.Variant("(s)", [bus]), "(u)");
+    if (!reply || !reply[0] || cancel.is_cancelled()) return null;
 
-    let reply = await dbusCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-        "GetConnectionUnixProcessID", new GLib.Variant("(s)", [busName]), "(u)");
-    return reply ? reply[0] : 0;
-}
+    let dir = "/proc/" + reply[0];
+    let cgroup = await readFile(dir + "/cgroup", cancel);
+    let match = cgroup && decode(cgroup).match(/app-flatpak-([A-Za-z0-9._-]+?)-\d+\.scope/);
+    if (match) return "flatpak:" + match[1].toLowerCase();
 
-// Flatpak apps talk to D-Bus through a shared helper; the sandbox info names the app.
-async function flatpakAppId(pid) {
-    let info = await readFile("/proc/" + pid + "/root/.flatpak-info");
-    if (info) {
-        try {
-            let kf = new GLib.KeyFile();
-            kf.load_from_bytes(new GLib.Bytes(info), GLib.KeyFileFlags.NONE);
-            let name = kf.get_string("Application", "name");
-            if (name) return name;
-        } catch (e) { /* not a Flatpak */ }
+    let exe = await readLink(dir + "/exe", cancel);
+    let name = exe ? GLib.path_get_basename(exe).replace(/ \(deleted\)$/, "") : "";
+    let generic = s => !s || GENERIC_EXES.includes(s.toLowerCase().replace(/[0-9.]+$/, ""));
+    if (generic(name)) {
+        let comm = await readFile(dir + "/comm", cancel);
+        name = comm ? decode(comm).trim() : "";
     }
-
-    let cgroup = await readFile("/proc/" + pid + "/cgroup");
-    if (cgroup) {
-        let m = decode(cgroup).match(/app-flatpak-([A-Za-z0-9._-]+?)-\d+\.scope/);
-        if (m) return m[1];
-    }
-    return null;
+    if (generic(name) || !/^[\w.+-]{1,128}$/.test(name)) return null;
+    return "app:" + name.toLowerCase();
 }
 
-function isGenericExe(name) {
-    return !name || GENERIC_EXES.includes(name.replace(/[0-9.]+$/, ""));
-}
-
-async function programName(pid) {
-    let base = "";
-
-    let exe = await readLink("/proc/" + pid + "/exe");
-    if (exe) base = GLib.path_get_basename(exe).replace(/ \(deleted\)$/, "");
-
-    if (isGenericExe(base)) {
-        let comm = await readFile("/proc/" + pid + "/comm");
-        let c = comm ? decode(comm).trim() : "";
-        if (c) base = c;
-    }
-
-    // Still generic (e.g. "electron", "python3")? Use the app path it runs.
-    if (isGenericExe(base)) {
-        let cmdline = await readFile("/proc/" + pid + "/cmdline");
-        let args = cmdline ? decode(cmdline).split("\0").slice(1).filter(a => a && !a.startsWith("-")) : [];
-        if (args.length) {
-            let parts = args[0].split("/").filter(x => x);
-            let name = parts.pop() || "";
-            if (["app", "app.asar", "resources", "main.js", "index.js", "main.py", "__main__.py"].includes(name)) {
-                name = parts.filter(x => x !== "resources").pop() || name;
-            }
-            name = name.replace(/\.(asar|py|jar|js)$/, "");
-            if (name) base = name;
-        }
-    }
-    return base.toLowerCase();
-}
-
-async function programIdForPid(pid) {
-    if (!pid) return "";
-    let fp = await flatpakAppId(pid);
-    if (fp) return "flatpak:" + fp.toLowerCase();
-    let prog = await programName(pid);
-    return prog ? "app:" + prog : "";
-}
-
-// Map of every name Mint's tray service may use for an icon -> program id.
-async function buildTrayProgramMap() {
-    let reply = await dbusCall("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+async function buildTrayProgramMap(wanted, cancel) {
+    let reply = await dbusCall(cancel, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         "org.freedesktop.DBus.Properties", "Get",
         new GLib.Variant("(ss)", ["org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"]), "(v)");
     let map = new Map();
-    if (!reply) return map;
+    let items = reply && unpackVariant(reply[0]);
+    if (!Array.isArray(items) || cancel.is_cancelled()) return map;
 
-    let items = unpackVariant(reply[0]) || [];
     await Promise.all(items.map(async item => {
+        if (typeof item !== "string") return;
         let i = item.indexOf("/");
         let bus = i >= 0 ? item.substring(0, i) : item;
         let path = i >= 0 ? item.substring(i) : "/StatusNotifierItem";
-
-        let prog = await programIdForPid(await pidForBusName(bus));
-        if (!prog) return;
+        if (!Gio.dbus_is_name(bus) || !GLib.Variant.is_object_path(path)) return;
 
         let names = [bus];
         for (let prop of ["Id", "Title"]) {
-            let r = await dbusCall(bus, path, "org.freedesktop.DBus.Properties", "Get",
+            let r = await dbusCall(cancel, bus, path, "org.freedesktop.DBus.Properties", "Get",
                 new GLib.Variant("(ss)", ["org.kde.StatusNotifierItem", prop]), "(v)");
             let v = r ? unpackVariant(r[0]) : null;
             if (typeof v === "string" && v) names.push(v);
         }
-        for (let n of names) {
-            if (!map.has(sortableName(n))) map.set(sortableName(n), prog);
+        let matches = names.map(sortableName).filter(n => wanted.has(n));
+        if (!matches.length || cancel.is_cancelled()) return;
+
+        let prog = await programId(bus, cancel);
+        if (!prog) return;
+        for (let n of matches) {
+            // Different applications may publish the same title.
+            map.set(n, map.has(n) && map.get(n) !== prog ? null : prog);
         }
     }));
     return map;
 }
 
-
-
-// Steam sets the X11 class to steam_app_<shortcut id>. The id is local
-// to this installation. Keep it as the key even when the title changes.
+// The Steam shortcut number is local to this installation. Never change
+// the saved XEmbed key when the title or the friendly name changes.
 function legacyName(role, title) {
     let steam = /^steam_app_([0-9]+)$/.exec(role);
-    if (!steam) return title || null;
+    return title || (steam ? _("Steam %s").format(steam[1]) : null);
+}
+
+async function isBattleNet(role, cancel) {
+    let steam = /^steam_app_([0-9]+)$/.exec(role);
+    if (!steam) return false;
     let prefix = "/steamapps/compatdata/" + steam[1] + "/pfx/drive_c/Program Files (x86)/Battle.net";
     for (let root of ["/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/data/Steam"]) {
-        if (GLib.file_test(GLib.get_home_dir() + root + prefix, GLib.FileTest.IS_DIR))
-            return "Battle.net";
+        if (cancel.is_cancelled()) return false;
+        let file = Gio.File.new_for_path(GLib.get_home_dir() + root + prefix);
+        let found = await new Promise(resolve => {
+            file.query_info_async("standard::type", Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
+                cancel, (source, result) => {
+                    try {
+                        resolve(source.query_info_finish(result).get_file_type() === Gio.FileType.DIRECTORY);
+                    } catch (e) {
+                        resolve(false);
+                    }
+                });
+        });
+        if (found) return true;
     }
-    return title || "Steam " + steam[1];
+    return false;
 }
 
 module.exports = {
-    AppNames, UNTITLED, prettyName, isProgramId, isUnstableName, sortableName,
-    programIdForPid, pidForBusName, buildTrayProgramMap, legacyName
+    AppNames, isPending, prettyName, isProgramId, isUnstableName, sortableName,
+    buildTrayProgramMap, legacyName, isBattleNet
 };
