@@ -64,8 +64,25 @@ def capture(evaluate, wait, scale):
     time.sleep(1.5)
     evaluate("a.menu.open(false)")
     time.sleep(.6)
-    window = Gdk.get_default_root_window()
-    width, height = 316 * scale, 225 * scale
-    shot = Gdk.pixbuf_get_from_window(window, window.get_width() - width, window.get_height() - height,
-                                    width, height)
-    shot.savev("smart-tray@pl/screenshot.png", "png", [], [])
+
+    def save_corner(path, width, height):
+        window = Gdk.get_default_root_window()
+        width, height = width * scale, height * scale
+        shot = Gdk.pixbuf_get_from_window(window, window.get_width() - width, window.get_height() - height,
+                                         width, height)
+        shot.savev(path, "png", [], [])
+
+    save_corner("smart-tray@miknatr/screenshot.png", 316, 225)
+
+    # Keep a short list with visible examples of both switch states.
+    active = ["audio", "backup", "calendar", "chat", "console", "vault"]
+    del icon
+    icons[:] = [client for client, name in zip(icons, names) if name in active]
+    wait(lambda: evaluate("Object.keys(a.entries).length") == len(active))
+    for key, value in [("icon-order", active), ("hidden-list", ["backup", "chat"])]:
+        evaluate(f'a.settings.setValue("{key}", {json.dumps(value)})')
+    evaluate("a._placeAll()")
+    evaluate("a.popup._page(true)")
+    wait(lambda: evaluate("a.popup.editor.visible && a.popup.list.get_n_children() === 6"))
+    time.sleep(.6)
+    save_corner("artwork/manage-icons.png", 316, 312)

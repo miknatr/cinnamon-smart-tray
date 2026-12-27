@@ -1,6 +1,6 @@
 # Development and review
 
-The applet has one runtime source tree in [smart-tray@pl/files/smart-tray@pl](smart-tray@pl/files/smart-tray@pl). Only the outer [smart-tray@pl](smart-tray@pl) folder goes to Cinnamon Spices. Keep the installer, tests, CI and artwork sources at repository level.
+The applet has one runtime source tree in [smart-tray@miknatr/files/smart-tray@miknatr](smart-tray@miknatr/files/smart-tray@miknatr). Only the outer [smart-tray@miknatr](smart-tray@miknatr) folder goes to Cinnamon Spices. Keep the installer, tests, CI and artwork sources at repository level.
 
 ## Run the checks
 
@@ -24,7 +24,7 @@ The desktop tests exercise migration, repeated installs, stock tray coexistence 
 
 ## Assets and translations
 
-Run `SCALE=2 tests/smart-tray.sh --screenshot` with Python Cairo installed to replace the screenshot. The driver draws a plain desktop backdrop, creates synthetic XApp clients with original glyphs and captures the lower-right corner of the Xvfb root window. Inspect the English UI and PNG metadata before committing. The applet icon comes from [artwork/icon.svg](artwork/icon.svg). Render it with the system SVG loader.
+Run `SCALE=2 tests/smart-tray.sh --screenshot` with Python Cairo installed to refresh the [grid](smart-tray@miknatr/screenshot.png) and [visibility switches](artwork/manage-icons.png). The driver draws a plain desktop backdrop, creates synthetic XApp clients with original glyphs and captures the lower-right corner of the Xvfb root window. Only the grid screenshot ships with the Spices submission. Inspect the English UI and PNG metadata before committing. The applet icon comes from [artwork/icon.svg](artwork/icon.svg). Render it with the system SVG loader.
 
 ```sh
 /usr/bin/python3 - <<'PY'
@@ -32,7 +32,7 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
 icon = GdkPixbuf.Pixbuf.new_from_file("artwork/icon.svg")
-icon.savev("smart-tray@pl/files/smart-tray@pl/icon.png", "png", [], [])
+icon.savev("smart-tray@miknatr/files/smart-tray@miknatr/icon.png", "png", [], [])
 PY
 ```
 
@@ -42,13 +42,13 @@ Use the UUID gettext domain, complete strings and `ngettext` for plurals. The up
 upstream=$(mktemp -d)
 git clone --depth 1 --filter=blob:none --sparse https://github.com/linuxmint/cinnamon-spices-applets.git "$upstream"
 git -C "$upstream" sparse-checkout set .github
-"$upstream/cinnamon-spices-makepot" smart-tray@pl
-git diff -- smart-tray@pl/files/smart-tray@pl/po
-cp -R smart-tray@pl "$upstream/"
-(cd "$upstream" && ./validate-spice smart-tray@pl)
+"$upstream/cinnamon-spices-makepot" smart-tray@miknatr
+git diff -- smart-tray@miknatr/files/smart-tray@miknatr/po
+cp -R smart-tray@miknatr "$upstream/"
+(cd "$upstream" && ./validate-spice smart-tray@miknatr)
 ```
 
-Check the full upstream tree with `git -C "$upstream" ls-tree --name-only HEAD` before proposing a new UUID. A sparse working directory alone is insufficient. The review used [Spices revision fe68fcb](https://github.com/linuxmint/cinnamon-spices-applets/tree/fe68fcb2d423d61a2bac02016e2d1bf6c013b127). No existing applet used `smart-tray@pl`.
+Check the full upstream tree with `git -C "$upstream" ls-tree --name-only HEAD` before proposing a new UUID. A sparse working directory alone is insufficient. The review used [Spices revision fe68fcb](https://github.com/linuxmint/cinnamon-spices-applets/tree/fe68fcb2d423d61a2bac02016e2d1bf6c013b127). No existing applet used `smart-tray@miknatr`.
 
 ## Manual review notes
 

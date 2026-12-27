@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 const Gettext = imports.gettext;
 const GLib = imports.gi.GLib;
-const UUID = "smart-tray@pl";
+const UUID = "smart-tray@miknatr";
 
 Gettext.bindtextdomain(UUID, GLib.get_home_dir() + "/.local/share/locale");
 

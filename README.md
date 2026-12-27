@@ -2,7 +2,11 @@
 
 Pin frequently used apps to the panel. Keep everything else in a compact grid behind one arrow. A hidden app stays there even when its icon changes.
 
-![Smart Tray with eight hidden icons, the Manage icons button and four pinned icons](smart-tray@pl/screenshot.png)
+![Smart Tray with eight hidden icons, the Manage icons button and four pinned icons](smart-tray@miknatr/screenshot.png)
+
+Open **Manage icons** to choose which apps stay on the panel. In this example, Backup and Chat are switched off and stay in the grid.
+
+![Show on panel switches enabled for Audio, Calendar, Console and Vault and disabled for Backup and Chat](artwork/manage-icons.png)
 
 **Cinnamon Spices publication is pending.** This checkout contains the complete applet, a per-user installer and isolated tests.
 
@@ -18,7 +22,17 @@ cd cinnamon-smart-tray
 
 In **Applets**, remove **System Tray**, **XApp Status Applet** and **Tray Overflow** from the panel if present. Add **Smart Tray**. Use panel edit mode to move the applet, then turn edit mode off to drag individual icons.
 
-The installer copies the runtime into `${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets/smart-tray@pl/`. It requires no sudo, leaves the panel layout alone and makes no desktop calls by default.
+The installer copies the runtime into `${XDG_DATA_HOME:-$HOME/.local/share}/cinnamon/applets/smart-tray@miknatr/`. It requires no sudo, leaves the panel layout alone and makes no desktop calls by default.
+
+### Switch from an earlier Smart Tray UUID
+
+Cinnamon treats `smart-tray@miknatr` as a separate applet. Before adding it to the panel, run the following command from the new checkout to keep your hidden icons, pinned icons and saved order.
+
+```sh
+./install.sh --migrate-smart-tray
+```
+
+The installer looks for a single previous `smart-tray@*` profile in Cinnamon’s current and legacy settings folders. It leaves the original intact, skips an existing destination and stops if the source is ambiguous. In **Applets**, remove the old Smart Tray from the panel, then add the new one. Both have the same display name, so check the UUID. A reload alone cannot switch UUIDs.
 
 ### Import Tray Overflow preferences
 
@@ -40,20 +54,20 @@ New apps appear first in their group. Returning apps recover their slots even if
 
 ## Update or roll back
 
-For a checkout tracking `main`, run `git pull --ff-only` and then `./install.sh --reload` from your Cinnamon session. If the applet is active, this requests a reload. Logging out and back in also loads the updated files. The UUID and the `hidden-list`, `shown-list` and `icon-order` settings stay the same.
+For updates within the same UUID, run `git pull --ff-only` on `main` and then `./install.sh --reload` from your Cinnamon session. If the applet is active, this requests a reload. Logging out and back in also loads the updated files. Updates preserve `hidden-list`, `shown-list` and `icon-order`.
 
 To restore a previous build, check out its commit and rerun the installer. To switch trays, remove Smart Tray from the panel and restore both stock applets, or restore Tray Overflow alongside System Tray on X11. You can then move the installed Smart Tray directory out of Cinnamon’s applets folder. Keep its separate settings profile if you plan to return.
 
 ### Pinned installations
 
-The stable runtime source is [`smart-tray@pl/files/smart-tray@pl/`](smart-tray@pl/files/smart-tray@pl/). The outer [`smart-tray@pl/`](smart-tray@pl/) directory is the full Spices submission. For a reproducible installation, set `SMART_TRAY_REV` to a reviewed full commit SHA and use a clean checkout.
+The stable runtime source is [`smart-tray@miknatr/files/smart-tray@miknatr/`](smart-tray@miknatr/files/smart-tray@miknatr/). The outer [`smart-tray@miknatr/`](smart-tray@miknatr/) directory is the full Spices submission. For a reproducible installation, set `SMART_TRAY_REV` to a reviewed full commit SHA and use a clean checkout.
 
 ```sh
 git checkout --detach "${SMART_TRAY_REV:?Set SMART_TRAY_REV to the approved commit}"
 test "$(git rev-parse HEAD)" = "$SMART_TRAY_REV" && ./install.sh
 ```
 
-An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any working directory. Use `--migrate` only when import is desired and `--reload` only in the intended desktop session.
+An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any working directory. For an optional import, choose `--migrate-smart-tray` for a previous Smart Tray profile or `--migrate` for Tray Overflow. Use `--reload` only in the intended desktop session.
 
 ## Compatibility and troubleshooting
 

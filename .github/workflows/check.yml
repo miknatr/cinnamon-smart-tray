@@ -26,5 +26,5 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/linuxmint/cinnamon-spices-applets/$REVISION/validate-spice" -o "$RUNNER_TEMP/validate-spice"
           cd "$RUNNER_TEMP"
           echo "3b74a9b8360314ebb42ece78fe3215513144f8b64078e327ca0c03c9d8b63928  validate-spice" | sha256sum -c -
-          cp -R "$GITHUB_WORKSPACE/smart-tray@pl" .
-          /usr/bin/python3 validate-spice smart-tray@pl
+          cp -R "$GITHUB_WORKSPACE/smart-tray@miknatr" .
+          /usr/bin/python3 validate-spice smart-tray@miknatr

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.."
-uuid=smart-tray@pl
+uuid=smart-tray@miknatr
 src="$uuid/files/$uuid"
 cmp LICENSE "$src/LICENSE"
 for script in install.sh tests/*.sh; do bash -n "$script"; done
@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from PIL import Image
 
-uuid = "smart-tray@pl"
+uuid = "smart-tray@miknatr"
 package = Path(uuid)
 src = package / "files" / uuid
 assert list(src.parent.iterdir()) == [src]
@@ -27,7 +27,7 @@ for key in ["hidden-list", "shown-list", "icon-order"]:
     assert schema[key] == {"type": "generic", "default": []}
 for path in Path("tests").glob("*.py"):
     ast.parse(path.read_text(), filename=str(path))
-for path in [src / "icon.png", package / "screenshot.png"]:
+for path in [src / "icon.png", package / "screenshot.png", Path("artwork/manage-icons.png")]:
     with Image.open(path) as image:
         assert image.format == "PNG" and not image.info
         image.verify()
@@ -61,4 +61,31 @@ cp "$new" "$work/current"
 ./install.sh --migrate
 cmp "$new" "$work/current"
 cmp "$old" "$work/original"
+
+# An explicit UUID migration keeps all three lists and never guesses between profiles.
+previous="$profiles/smart-tray@previous/smart-tray@previous.json"
+other="$HOME/.cinnamon/configs/smart-tray@other/smart-tray@other.json"
+mkdir -p "$(dirname "$previous")" "$(dirname "$other")"
+cat > "$previous" <<'JSON'
+{
+    "hidden-list": {"value": ["chat"]},
+    "shown-list": {"value": ["mail"]},
+    "icon-order": {"value": ["mail", "chat"]}
+}
+JSON
+cp "$previous" "$work/source"
+./install.sh --migrate-smart-tray
+cmp "$new" "$work/current"
+mv "$new" "$work/existing"
+cp "$previous" "$other"
+if ./install.sh --migrate-smart-tray 2>"$work/error"; then exit 1; fi
+grep -q 'Multiple previous Smart Tray profiles' "$work/error"
+[[ ! -e $new ]]
+mv "$other" "$work/other"
+./install.sh --migrate-smart-tray
+cmp "$new" "$work/source"
+cmp "$previous" "$work/source"
+[[ $(stat -c '%a' "$new") == 600 ]]
+./install.sh --migrate
+cmp "$new" "$work/source"
 echo 'PASS: syntax, metadata, assets, local installation, migration and preferences'

@@ -17,7 +17,7 @@ if not (os.environ.get("GSETTINGS_BACKEND") == "keyfile" and
         (root / "bin/pkill").is_symlink() and (root / "bin/pkill").resolve() == Path("/usr/bin/true")):
     sys.exit("Run tests/smart-tray.sh to create a private Cinnamon session.")
 scale = int(os.environ["SCALE"])
-config = root / ".config/cinnamon/spices/smart-tray@pl/smart-tray@pl.json"
+config = root / ".config/cinnamon/spices/smart-tray@miknatr/smart-tray@miknatr.json"
 old = config.parents[1] / "tray-overflow@electricar/tray-overflow@electricar.json"
 original = old.read_bytes()
 subprocess.run(["./install.sh"], check=True)
@@ -27,7 +27,7 @@ assert config.read_bytes() == original and config.stat().st_mode & 0o777 == 0o60
 Gio.Settings.new("org.cinnamon.desktop.interface").set_uint("scaling-factor", scale)
 Gio.Settings.new("org.cinnamon.theme").set_string("name", "Mint-Y-Dark-Aqua")
 settings = Gio.Settings.new("org.cinnamon")
-settings.set_strv("enabled-applets", ["panel1:right:0:smart-tray@pl:1"])
+settings.set_strv("enabled-applets", ["panel1:right:0:smart-tray@miknatr:1"])
 Gio.Settings.sync()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 events = []
@@ -36,7 +36,7 @@ log = root / "cinnamon.log"
 
 def evaluate(expr):
     js = """(() => {
-        let a = imports.ui.appletManager.getRunningInstancesForUuid('smart-tray@pl')[0];
+        let a = imports.ui.appletManager.getRunningInstancesForUuid('smart-tray@miknatr')[0];
         let legacy = a && [...a._legacy.values()][0];
         return (""" + expr + ");})()"
     reply = bus.call_sync("org.Cinnamon", "/org/Cinnamon", "org.Cinnamon", "Eval",
@@ -134,7 +134,7 @@ shell = subprocess.Popen(["cinnamon", "--x11", "--sm-disable"], stdout=log.open(
 try:
     wait(lambda: bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
          "NameHasOwner", GLib.Variant("(s)", ["org.Cinnamon"]), None, Gio.DBusCallFlags.NONE, 1000, None).unpack()[0])
-    wait(lambda: "Loaded applet smart-tray@pl" in log.read_text())
+    wait(lambda: "Loaded applet smart-tray@miknatr" in log.read_text())
     wait(lambda: evaluate("!!a"))
     assert evaluate("global.ui_scale") == scale
     if sys.argv[1:] == ["--screenshot"]:
@@ -223,15 +223,15 @@ try:
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:systray@cinnamon.org:2'])")
     wait(lambda: evaluate("!a"))
     time.sleep(1.3)
-    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@pl:3'])")
+    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3'])")
     wait(lambda: evaluate("legacy?.icon.inOverflow") and len(order(True)) == 2)
     assert order(True) == expected
     # Leave stock tray actors alone when both providers are enabled.
-    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@pl:3', "
+    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3', "
              "'panel1:right:1:systray@cinnamon.org:4', 'panel1:right:2:xapp-status@cinnamon.org:5'])")
     wait(lambda: evaluate("!a.dispatcher && !a._legacy.size && !a.ordered(true).length"))
     time.sleep(1.5)
-    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@pl:3'])")
+    evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:smart-tray@miknatr:3'])")
     wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
     reinstall()
     wait(lambda: order(True) == expected)
