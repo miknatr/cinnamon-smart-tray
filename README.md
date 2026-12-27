@@ -2,11 +2,7 @@
 
 Pin frequently used apps to the panel. Keep everything else in a compact grid behind one arrow. A hidden app stays there even when its icon changes.
 
-![Smart Tray with eight hidden icons, the Manage icons button and four pinned icons](smart-tray@miknatr/screenshot.png)
-
-Open **Manage icons** to choose which apps stay on the panel. In this example, Backup and Chat are switched off and stay in the grid.
-
-![Show on panel switches enabled for Audio, Calendar, Console and Vault and disabled for Backup and Chat](artwork/manage-icons.png)
+![Drag Mail from the grid to the panel, swap it with Calendar and drop it on the arrow to hide it again. Grayscale can apply to the panel alone or to both groups.](artwork/smart-tray.gif)
 
 **Cinnamon Spices publication is pending.** This checkout contains the complete applet, a per-user installer and isolated tests.
 
@@ -52,6 +48,16 @@ Profiles live under `${XDG_CONFIG_HOME:-$HOME/.config}/cinnamon/spices/`. Existi
 
 New apps appear first in their group. Returning apps recover their slots even if you swapped other icons while they were closed. Apps sharing one identifier share a preference and position. Settings include hiding new icons, a custom panel button, the count, hover delays, icon size and maximum columns. Short menus fit their contents. Long lists and grids scroll at 75% of the current monitor height.
 
+| Hidden icons | Manage icons |
+| --- | --- |
+| ![Eight icons in the grid above four pinned icons](smart-tray@miknatr/screenshot.png) | ![Show on panel switches enabled for Audio, Calendar, Console and Vault and disabled for Backup and Chat](artwork/manage-icons.png) |
+
+### Grayscale icons
+
+Right-click the arrow and open **Configure → Icon colors**. Choose **Grayscale on the panel** to keep the grid in color, or **Grayscale on the panel and in the grid** for both. Smart Tray applies the effect even when the app has no monochrome icon. Labels, menus, switches and the screen recording indicator keep their colors.
+
+**Original colors** is the default. Use it if you rely on colored alerts or need to distinguish states such as connected and disconnected.
+
 ## Update or roll back
 
 For updates within the same UUID, run `git pull --ff-only` on `main` and then `./install.sh --reload` from your Cinnamon session. If the applet is active, this requests a reload. Logging out and back in also loads the updated files. Updates preserve `hidden-list`, `shown-list` and `icon-order`.
@@ -73,7 +79,7 @@ An installer can also invoke `/path/to/cinnamon-smart-tray/install.sh` from any 
 
 - **Tested** with Cinnamon 6.6.9 and 6.8.7 on X11 at 1× and 2× in isolated Xvfb sessions. A nested Wayland test covers XApp icons, visibility and reloads with XEmbed disabled. Native Wayland pointer input and mixed-scale monitors still need testing.
 - **Missing or duplicate icons** can indicate competing trays. Smart Tray yields XEmbed to System Tray and XApp icons to XApp Status Applet or Tray Overflow when configured together. Cinnamon may also dedicate an icon to a separate network or sound applet. After switching, restart the affected app if it hasn’t registered again.
-- **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the user's XDG data directory and standard Steam and Flatpak paths for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID. The automated test uses a simulated shortcut and prefix. Real Battle.net still needs verification.
+- **Steam and Wine** clients need to publish an XEmbed icon on X11. Detection checks the user's XDG data directory and standard Steam and Flatpak paths for a Battle.net prefix. A custom library can leave a generic Steam label. Recreating a shortcut can change its ID. The automated test uses a simulated shortcut and prefix. A separate check with Battle.net confirmed grid scaling and the right-click menu on X11 at 2×.
 - **Unnamed icons** may be waiting for a stable name. Restricted process information, shared launchers or changing titles can make recognition across restarts unreliable. Temporary IDs are kept in memory. Use **Manage icons** to forget stale IDs after closing the app.
 - **Diagnostics** are off by default. Enable them under **Configure** and inspect Looking Glass. Smart Tray’s own diagnostics omit names, paths and IDs. Other desktop components may log them. Review logs before sharing.
 

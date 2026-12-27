@@ -57,10 +57,19 @@ def wait(check, timeout=6):
     raise AssertionError(f"condition timed out at line {check.__code__.co_firstlineno}, events = {events}")
 
 
+def screen_center(actor):
+    # A newly mapped grid can have a degenerate transform for the first frame.
+    point = evaluate("((w) => (w === global.stage || (w.mapped && w.has_allocation() && w.width > 0)) && "
+                     f"w.get_transformed_position().map((n,i) => Math.round(n+w.get_size()[i]/2)))({actor})")
+    return point if point and None not in point else None
+
+
 def centre(actor):
-    pair = evaluate("((w) => w.get_transformed_position().map((n,i) => "
-                    f"Math.round(n+w.get_size()[i]/2)))({actor})")
-    return list(map(str, pair))
+    point = screen_center(actor)
+    if not point:
+        wait(lambda: screen_center(actor))
+        point = screen_center(actor)
+    return list(map(str, point))
 
 
 def click(actor, button=1):
@@ -91,7 +100,10 @@ def check_file_icon(icon):
 
 def check_legacy_scale():
     def painted():
-        x, y = map(int, centre("legacy.icon.actor"))
+        point = screen_center("legacy.icon.actor")
+        if not point:
+            return False
+        x, y = point
         size = evaluate("a.overflowIconSize") * scale
         image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x - size // 2, y - size // 2, size, size)
         data = image.get_pixels()
@@ -112,6 +124,35 @@ def wait_for_save():
     # Cinnamon 6.8 batches changes and replaces the file asynchronously.
     # Compare the full profile, including the three per-app lists.
     wait(lambda: json.loads(config.read_bytes()) == evaluate("a.settings.settingsData"))
+
+
+def set_colors(mode):
+    # Configure writes the profile before delivering a settings notification.
+    wait_for_save()
+    profile = json.loads(config.read_bytes())
+    profile["icon-color-mode"]["value"] = mode
+    config.write_text(json.dumps(profile, indent=4))
+    payload = json.dumps(json.dumps(mode))
+    evaluate(f'a.settings.remoteUpdate("icon-color-mode", {payload})')
+    assert evaluate("a.iconColorMode") == mode
+
+
+def check_colors(actor, grayscale):
+    # Exclude hover and padding. A blank or missing icon must fail too.
+    def painted():
+        point = screen_center(actor)
+        if not point:
+            return False
+        x, y = point
+        side = 16 * scale
+        image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(),
+                                           x - side // 2, y - side // 2, side, side)
+        data = image.get_pixels()
+        rgb = zip(data[::3], data[1::3], data[2::3])
+        bright = [max(p) - min(p) for p in rgb if max(p) > 85]
+        return len(bright) > side and (max(bright) < 10 if grayscale else max(bright) > 50)
+
+    wait(painted)
 
 
 def reinstall():
@@ -236,11 +277,15 @@ def check_wayland():
     wait(lambda: order(True) == ["new-item"])
     icons[1].set_icon_name("user-home")
     wait(lambda: evaluate("a.ordered(true)[0]?.icon.proxy.icon_name === 'user-home'"))
+    set_colors("panel")
     reinstall()
     wait(lambda: order() == ["test-icon"] and order(True) == ["new-item"])
+    for group, enabled in [("false", True), ("true", False)]:
+        view = f"a.ordered({group})[0].icon.icon_holder"
+        assert evaluate(f"!!{view}.get_effect('smart-tray-grayscale')") == enabled
     assert evaluate("!a.dispatcher && a._legacy.size === 0")
     check_log()
-    print("PASS: nested Wayland, XApp icons, visibility, management, artwork, reload, XEmbed disabled")
+    print("PASS: nested Wayland, XApp icons, visibility, management, artwork, color settings, reload, XEmbed disabled")
 
 
 wayland = sys.argv[1:] == ["--wayland"]
@@ -252,9 +297,10 @@ try:
     if wayland:
         check_wayland()
         sys.exit(0)
-    if sys.argv[1:] == ["--screenshot"]:
+    if sys.argv[1:] in (["--screenshot"], ["--demo"]):
         from screenshot import capture
-        capture(evaluate, wait, scale)
+        capture(evaluate, wait, scale, set_colors if sys.argv[1] == "--demo" else None)
+        check_log()
         sys.exit(0)
     GLib.set_prgname("steam_app_1234")
     Gdk.set_program_class("steam_app_1234")
@@ -303,6 +349,24 @@ try:
     hidden = "a.ordered(true)[0].icon"
     assert evaluate(f"{hidden}.actor.height") >= 22 * scale
     check_file_icon(hidden)
+    xapp_view = hidden + ".icon_holder"
+    assert evaluate("a.iconColorMode") == "color"
+    check_colors(xapp_view, False)
+    check_colors("legacy.icon.slot", False)
+    set_colors("panel")
+    check_colors("legacy.icon.slot", True)
+    check_colors(xapp_view, False)
+    set_colors("all")
+    check_colors(xapp_view, True)
+    native.set_icon_name("folder")
+    wait(lambda: evaluate(f"{hidden}.proxy.icon_name === 'folder'"))
+    check_colors(xapp_view, True)
+    native.set_icon_name(file_icon)
+    check_file_icon(hidden)
+    check_colors(xapp_view, True)
+    set_colors("color")
+    check_colors(xapp_view, False)
+    check_colors("legacy.icon.slot", False)
     move_to(hidden + ".actor")
     wait(lambda: evaluate(f"{hidden}._tooltip.visible"))
     click(hidden + ".actor", 4)
@@ -344,6 +408,15 @@ try:
     evaluate("a.popup._page(false)")
     time.sleep(.25)
     check_legacy_scale()
+    set_colors("all")
+    check_colors("legacy.icon.slot", True)
+    evaluate("a._setHidden(legacy.id, false)")
+    check_colors("legacy.icon.slot", True)
+    evaluate("a._setHidden(legacy.id, true)")
+    check_colors("legacy.icon.slot", True)
+    set_colors("panel")
+    check_legacy_scale()
+    set_colors("color")
     expected = order(True)[::-1]
     legacy_id = evaluate("legacy.id")
     drag("legacy.icon.actor", "a.ordered(true).find(e => !e.legacy).icon.actor")
@@ -367,9 +440,15 @@ try:
     check_legacy_scale()
     check_legacy_menu(in_popup=True)
     evaluate("a.closeOverflow()")
+    set_colors("all")
     for _ in range(10):
         evaluate("a.dispatcher.redisplay()")
         assert evaluate("a._legacy.size === 1 && legacy.icon.inOverflow")
+    evaluate("a.menu.open(false)")
+    check_colors("legacy.icon.slot", True)
+    set_colors("color")
+    check_legacy_scale()
+    evaluate("a.closeOverflow()")
     wait_for_save()
     evaluate("global.settings.set_strv('enabled-applets', ['panel1:right:0:systray@cinnamon.org:2'])")
     wait(lambda: evaluate("!a"))
@@ -386,6 +465,9 @@ try:
     wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
     reinstall()
     wait(lambda: order(True) == expected)
+    evaluate("a.menu.open(false)")
+    check_legacy_scale()
+    evaluate("a.closeOverflow()")
 
     # Restart Cinnamon with both clients still running. They must re-register
     # with the new shell and keep the order saved by the old instance.
@@ -449,14 +531,19 @@ try:
 
     # Drag across the panel/popup boundary in both directions.
     time.sleep(.2)
+    set_colors("panel")
+    check_colors("a.ordered(false)[0].icon.icon_holder", True)
     drag(panel_icon(0), "a._chevron")
     assert order(True) == ["zzz-new"]
     time.sleep(.2)
     click("a._chevron")
     time.sleep(.25)
+    check_colors("a.ordered(true)[0].icon.icon_holder", False)
     drag("a.ordered(true)[0].icon.actor", "legacy.icon.actor")
     assert order() == ["zzz-new", legacy_id, "test-icon"]
     evaluate("a.closeOverflow()")
+    check_colors("a.ordered(false)[0].icon.icon_holder", True)
+    set_colors("color")
     time.sleep(.2)
     drag(panel_icon(0), "global.stage")
     assert order() == ["zzz-new", legacy_id, "test-icon"]
@@ -549,7 +636,7 @@ try:
     evaluate("global.settings.set_strv('panels-enabled', ['1:0:bottom'])")
     wait(lambda: evaluate("!!a && !a.manager_container.vertical && a.ordered(false).length === 13"))
     check_log()
-    print("PASS: XApp, XEmbed, clicks, scrolling, panel and popup drag, new and returning apps, "
+    print("PASS: XApp, XEmbed, icon colors, clicks, scrolling, panel and popup drag, new and returning apps, "
           "visibility, forget, redisplay, tray switch, reload, identity, hover, GTK menus, cancelled holds, "
           "Cinnamon restart, dark and light themes, scale, orientation")
 except Exception:

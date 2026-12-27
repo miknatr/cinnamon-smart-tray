@@ -20,6 +20,16 @@ const Pango = imports.gi.Pango;
 const [major, minor] = imports.misc.config.PACKAGE_VERSION.split(".").map(Number);
 const FILE_SIZE_IN_PIXELS = major > 6 || (major === 6 && minor >= 8);
 
+// Keep the effect on our view so artwork updates retain it. Leave labels,
+// hover backgrounds, the recording indicator and Cinnamon's X11 source alone.
+function setGrayscale(actor, mode, inOverflow) {
+    const name = "smart-tray-grayscale";
+    let enabled = mode === "all" || (mode === "panel" && !inOverflow);
+    if (enabled === !!actor.get_effect(name)) return;
+    if (enabled) actor.add_effect_with_name(name, new Clutter.DesaturateEffect({factor: 1.0}));
+    else actor.remove_effect_by_name(name);
+}
+
 /* ------------------------------------------------------------------------
  * Screen recording indicator (as in the stock tray applet)
  * ---------------------------------------------------------------------- */
@@ -175,7 +185,12 @@ var TrayIcon = class TrayIcon {
         }
     }
 
+    updateColors() {
+        setGrayscale(this.icon_holder, this.applet.iconColorMode, this.inOverflow);
+    }
+
     refresh() {
+        this.updateColors();
         let vertical = !this.inOverflow &&
             (this.applet.orientation == St.Side.LEFT || this.applet.orientation == St.Side.RIGHT);
         this.actor.vertical = vertical;
@@ -398,7 +413,14 @@ var LegacyIcon = class LegacyIcon {
             return entry.legacy.handle_event(type, event);
         });
         this.refresh();
-        Main.uiGroup.add_actor(entry.legacy);
+        // On redisplay Cinnamon replaces the tray actor but reuses its X11
+        // window. Let the compositor process the old unmap before mapping it
+        // again, or the replacement can be left without a source on 6.8.
+        this._attachId = Mainloop.idle_add(() => {
+            this._attachId = 0;
+            Main.uiGroup.add_actor(entry.legacy);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _queuePosition() {
@@ -431,7 +453,12 @@ var LegacyIcon = class LegacyIcon {
         this.refresh();
     }
 
+    updateColors() {
+        setGrayscale(this.slot, this.applet.iconColorMode, this.inOverflow);
+    }
+
     refresh() {
+        this.updateColors();
         let vertical = this.applet.manager_container.vertical;
         this.actor.set_style_class_name(this.inOverflow ? "smart-tray-tile" :
             vertical ? "applet-box vertical" : "applet-box");
@@ -467,7 +494,8 @@ var LegacyIcon = class LegacyIcon {
         icon.disconnect(this._sourceId);
         if (this._positionId) Mainloop.source_remove(this._positionId);
         this.actor.destroy();
-        Main.uiGroup.remove_child(icon);
+        if (this._attachId) Mainloop.source_remove(this._attachId);
+        else Main.uiGroup.remove_child(icon);
         icon.opacity = this._opacity;
         icon.reactive = this._wasReactive;
         icon.set_position(0, 0);

@@ -54,6 +54,9 @@ class SmartTrayApplet extends Applet.Applet {
 
         this.settings = new Settings.AppletSettings(this, this.uuid, instanceId);
         this.settings.bind("hide-new-icons", "hideNewIcons", () => this._onHideNewChanged());
+        this.settings.bind("icon-color-mode", "iconColorMode", () => {
+            for (let entry of Object.values(this.entries)) entry.icon?.updateColors();
+        });
         this.settings.bind("columns", "columns", () => this.popup.layout());
         this.settings.bind("overflow-icon-size", "overflowIconSize", () => this._refreshIcons());
         this.settings.bind("debug-log", "debugLog", null);

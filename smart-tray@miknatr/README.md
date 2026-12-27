@@ -19,6 +19,10 @@ For example, start with icons A, B and C in that order. Close B, drag A onto C, 
 
 Short menus fit their contents. Long lists and grids scroll within three quarters of the monitor height.
 
+## Icon colors
+
+Right-click the arrow and open **Configure → Icon colors**. Keep **Original colors** (the default), use grayscale on the panel only or apply it to the panel and grid. The applet can display any tray icon in grayscale, even if the app provides only a color version. If you rely on color to spot alerts, keep the original colors.
+
 ## Identification and privacy
 
 Cinnamon stores app identifiers, visibility and order in applet settings. Smart Tray uses local tray properties, the session bus and limited Linux process information to recognize relayed icons. It checks standard Steam prefix locations for Battle.net when a matching Steam tray icon appears. An unidentified icon can appear as **Unnamed icon** while the app starts. Temporary identifiers are never saved. Optional diagnostics in Looking Glass omit app names and identifiers.

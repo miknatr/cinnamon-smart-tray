@@ -24,14 +24,20 @@ ICONS = [
 ]
 
 
-def capture(evaluate, wait, scale):
+def capture(evaluate, wait, scale, demo_colors=None):
     # Xvfb has no desktop manager. Draw a plain, private backdrop.
     desktop = Gtk.Window()
     desktop.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
     desktop.set_decorated(False)
     desktop.set_default_size(1280 * scale, 800 * scale)
+    if demo_colors:
+        from demo import Demo
+        demo = Demo(desktop, evaluate, demo_colors, scale)
 
     def paint(widget, context):
+        if demo_colors:
+            demo.paint(context)
+            return True
         gradient = cairo.LinearGradient(950 * scale, 785 * scale, 1280 * scale, 555 * scale)
         gradient.add_color_stop_rgb(0, .08, .24, .38)
         gradient.add_color_stop_rgb(1, .14, .61, .65)
@@ -64,6 +70,9 @@ def capture(evaluate, wait, scale):
     time.sleep(1.5)
     evaluate("a.menu.open(false)")
     time.sleep(.6)
+    if demo_colors:
+        demo.record()
+        return
 
     def save_corner(path, width, height):
         window = Gdk.get_default_root_window()

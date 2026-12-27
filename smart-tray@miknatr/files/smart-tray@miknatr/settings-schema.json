@@ -9,6 +9,17 @@
         "description": "Hide new icons by default",
         "tooltip": "You can pin individual apps under Manage icons."
     },
+    "icon-color-mode": {
+        "type": "combobox",
+        "default": "color",
+        "description": "Icon colors",
+        "options": {
+            "Original colors": "color",
+            "Grayscale on the panel": "panel",
+            "Grayscale on the panel and in the grid": "all"
+        },
+        "tooltip": "Grayscale can make alerts that rely on color harder to spot."
+    },
     "head-button": {
         "type": "header",
         "description": "Panel button"

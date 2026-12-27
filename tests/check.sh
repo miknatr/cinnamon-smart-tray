@@ -11,7 +11,7 @@ for script in "$src"/*.js; do node --check "$script"; done
 import ast
 import json
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageSequence
 
 uuid = "smart-tray@miknatr"
 package = Path(uuid)
@@ -23,6 +23,9 @@ metadata = json.loads((src / "metadata.json").read_text())
 assert metadata["uuid"] == uuid and metadata["name"] == "Smart Tray"
 assert metadata["max-instances"] == 1
 schema = json.loads((src / "settings-schema.json").read_text())
+colors = schema["icon-color-mode"]
+assert colors["type"] == "combobox" and colors["default"] == "color"
+assert set(colors["options"].values()) == {"color", "panel", "all"}
 for key in ["hidden-list", "shown-list", "icon-order"]:
     assert schema[key] == {"type": "generic", "default": []}
 for path in Path("tests").glob("*.py"):
@@ -31,6 +34,10 @@ for path in [src / "icon.png", package / "screenshot.png", Path("artwork/manage-
     with Image.open(path) as image:
         assert image.format == "PNG" and not image.info
         image.verify()
+with Image.open("artwork/smart-tray.gif") as demo:
+    assert demo.format == "GIF" and demo.is_animated and demo.info["loop"] == 0
+    assert "comment" not in demo.info
+    assert 15000 <= sum(frame.info["duration"] for frame in ImageSequence.Iterator(demo)) <= 20000
 PY
 xgettext "$src/po/$uuid.pot" -o /dev/null
 

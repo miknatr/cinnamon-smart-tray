@@ -5,10 +5,10 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: smart-tray@miknatr 1.0\n"
+"Project-Id-Version: smart-tray@miknatr 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 16:18+0200\n"
+"POT-Creation-Date: 2026-12-27 17:50+0200\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -113,6 +113,26 @@ msgstr ""
 
 #. settings-schema.json->hide-new-icons->tooltip
 msgid "You can pin individual apps under Manage icons."
+msgstr ""
+
+#. settings-schema.json->icon-color-mode->description
+msgid "Icon colors"
+msgstr ""
+
+#. settings-schema.json->icon-color-mode->options
+msgid "Original colors"
+msgstr ""
+
+#. settings-schema.json->icon-color-mode->options
+msgid "Grayscale on the panel"
+msgstr ""
+
+#. settings-schema.json->icon-color-mode->options
+msgid "Grayscale on the panel and in the grid"
+msgstr ""
+
+#. settings-schema.json->icon-color-mode->tooltip
+msgid "Grayscale can make alerts that rely on color harder to spot."
 msgstr ""
 
 #. settings-schema.json->head-button->description

@@ -31,9 +31,15 @@ A test notifier on the private bus supplies a bogus PID in its title. The applet
 
 The XEmbed test draws a fixed 16px magenta square in the top left of the client window. It counts rendered pixels in the grid after moving the icon, reopening the popup and restarting Cinnamon. It also checks the screen coordinates received by the client on right-click. On Cinnamon 6.6, unmapping the original tray actor can disconnect its compositor source. Smart Tray keeps that actor mapped and transparent, and displays a clone of the same source in the active tile.
 
-The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland disabled. It verifies XApp registration, the management page, visibility changes, artwork updates, reloads and the absence of an XEmbed dispatcher. It does not exercise native Wayland pointer input or mixed-scale displays.
+On Cinnamon 6.8, a burst of tray redisplays can leave a new XEmbed actor without a compositor source. The applet attaches it on the next idle iteration so the compositor can process the previous window unmap. Removal cancels pending attachment. The X11 suite checks actual pixels again after ten consecutive redisplays and after reinstallation.
+
+**Icon colors** uses Clutter’s desaturation effect on the XApp image holder and the XEmbed clone. This keeps changes in brightness within the original artwork and leaves the recording indicator, labels and controls outside the effect. The X11 tests send settings notifications and measure RGB channel differences in both views, including after artwork changes and moves.
+
+The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland disabled. It verifies XApp registration, the management page, visibility changes, artwork updates, color effect placement after a reload and the absence of an XEmbed dispatcher. It does not exercise native Wayland pointer input or mixed-scale displays.
 
 ## Assets and translations
+
+Run `SCALE=2 tests/smart-tray.sh --demo` with FFmpeg (including X11 capture), Python Cairo and the Ubuntu font to record the [README demo](artwork/smart-tray.gif). The test moves the pointer through the private Cinnamon desktop, checks the resulting icon order, then switches color modes. The captions are part of the test backdrop. The GIF stays outside the Spices submission.
 
 Run `SCALE=2 tests/smart-tray.sh --screenshot` with Python Cairo installed to refresh the [grid](smart-tray@miknatr/screenshot.png) and [visibility switches](artwork/manage-icons.png). The driver draws a plain desktop backdrop, creates synthetic XApp clients with original glyphs and captures the lower-right corner of the Xvfb root window. Only the grid screenshot ships with the Spices submission. Inspect the English UI and PNG metadata before committing. The applet icon comes from [artwork/icon.svg](artwork/icon.svg). Render it with the system SVG loader.
 
