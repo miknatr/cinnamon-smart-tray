@@ -299,7 +299,7 @@ try:
         sys.exit(0)
     if sys.argv[1:] in (["--screenshot"], ["--demo"]):
         from screenshot import capture
-        capture(evaluate, wait, scale, set_colors if sys.argv[1] == "--demo" else None)
+        capture(evaluate, wait, scale, set_colors, is_demo=sys.argv[1] == "--demo")
         check_log()
         sys.exit(0)
     GLib.set_prgname("steam_app_1234")

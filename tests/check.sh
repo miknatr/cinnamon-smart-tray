@@ -30,7 +30,8 @@ for key in ["hidden-list", "shown-list", "icon-order"]:
     assert schema[key] == {"type": "generic", "default": []}
 for path in Path("tests").glob("*.py"):
     ast.parse(path.read_text(), filename=str(path))
-for path in [src / "icon.png", package / "screenshot.png", Path("artwork/manage-icons.png")]:
+for path in [src / "icon.png", package / "screenshot.png",
+             Path("artwork/manage-icons.png"), Path("artwork/grayscale.png")]:
     with Image.open(path) as image:
         assert image.format == "PNG" and not image.info
         image.verify()

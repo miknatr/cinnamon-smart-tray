@@ -24,18 +24,56 @@ ICONS = [
 ]
 
 
-def capture(evaluate, wait, scale, demo_colors=None):
+def capture_panels(set_colors, scale):
+    # Show the same live tray twice. Smart Tray renders both color modes.
+    root = Gdk.get_default_root_window()
+    width, height = 320 * scale, 40 * scale
+    preview = Gtk.OffscreenWindow()
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=scale)
+    preview.add(rows)
+    css = Gtk.CssProvider()
+    css.load_from_data(f"""
+        window {{ background-color: #3b4951; }}
+        label {{
+            background: linear-gradient(to right, #0b243c, #145262);
+            color: white;
+            font: bold {12 * scale}px Ubuntu;
+            padding-left: {14 * scale}px;
+        }}
+    """.encode())
+    preview.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    for mode, title in [("color", "Original colors"), ("panel", "Grayscale on the panel")]:
+        set_colors(mode)
+        time.sleep(.5)
+        panel = Gdk.pixbuf_get_from_window(root, root.get_width() - width, root.get_height() - height,
+                                           width, height)
+        row = Gtk.Box()
+        label = Gtk.Label(label=title, xalign=0)
+        label.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        label.set_size_request(162 * scale, -1)
+        row.add(label)
+        row.add(Gtk.Image.new_from_pixbuf(panel))
+        rows.add(row)
+    preview.show_all()
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+    preview.get_pixbuf().savev("artwork/grayscale.png", "png", [], [])
+    preview.destroy()
+    set_colors("color")
+
+
+def capture(evaluate, wait, scale, set_colors, is_demo):
     # Xvfb has no desktop manager. Draw a plain, private backdrop.
     desktop = Gtk.Window()
     desktop.set_type_hint(Gdk.WindowTypeHint.DESKTOP)
     desktop.set_decorated(False)
     desktop.set_default_size(1280 * scale, 800 * scale)
-    if demo_colors:
+    if is_demo:
         from demo import Demo
-        demo = Demo(desktop, evaluate, demo_colors, scale)
+        demo = Demo(desktop, evaluate, set_colors, scale)
 
     def paint(widget, context):
-        if demo_colors:
+        if is_demo:
             demo.paint(context)
             return True
         gradient = cairo.LinearGradient(950 * scale, 785 * scale, 1280 * scale, 555 * scale)
@@ -70,7 +108,7 @@ def capture(evaluate, wait, scale, demo_colors=None):
     time.sleep(1.5)
     evaluate("a.menu.open(false)")
     time.sleep(.6)
-    if demo_colors:
+    if is_demo:
         demo.record()
         return
 
@@ -83,6 +121,12 @@ def capture(evaluate, wait, scale, demo_colors=None):
 
     save_corner("smart-tray@miknatr/screenshot.png", 316, 225)
 
+    evaluate("a.closeOverflow()")
+    evaluate(f'a.settings.setValue("hidden-list", {json.dumps(names[8:])})')
+    evaluate("a._placeAll()")
+    wait(lambda: evaluate("a.ordered(false).length") == 8)
+    capture_panels(set_colors, scale)
+
     # Keep a short list with visible examples of both switch states.
     active = ["audio", "backup", "calendar", "chat", "console", "vault"]
     del icon
@@ -91,6 +135,7 @@ def capture(evaluate, wait, scale, demo_colors=None):
     for key, value in [("icon-order", active), ("hidden-list", ["backup", "chat"])]:
         evaluate(f'a.settings.setValue("{key}", {json.dumps(value)})')
     evaluate("a._placeAll()")
+    evaluate("a.menu.open(false)")
     evaluate("a.popup._page(true)")
     wait(lambda: evaluate("a.popup.editor.visible && a.popup.list.get_n_children() === 6"))
     time.sleep(.6)

@@ -54,7 +54,11 @@ New apps appear first in their group. Returning apps recover their slots even if
 
 ### Grayscale icons
 
-Right-click the arrow and open **Configure → Icon colors**. Choose **Grayscale on the panel** to keep the grid in color, or **Grayscale on the panel and in the grid** for both. Smart Tray applies the effect even when the app has no monochrome icon. Labels, menus, switches and the screen recording indicator keep their colors.
+Grayscale reduces visual noise on a busy panel. You can keep the grid in color so apps are still easy to recognize when you open it.
+
+![The same eight tray icons in their original colors above and in grayscale below, with their shapes and positions unchanged](artwork/grayscale.png)
+
+Right-click the arrow and open **Configure → Icon colors**. Choose **Grayscale on the panel** or **Grayscale on the panel and in the grid**. Both work even when an app only provides a color icon. Labels, menus, switches and the screen recording indicator keep their colors.
 
 **Original colors** is the default. Use it if you rely on colored alerts or need to distinguish states such as connected and disconnected.
 
