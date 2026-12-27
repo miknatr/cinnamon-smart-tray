@@ -5,7 +5,7 @@ const Main = imports.ui.main;
 
 // Wait for the drag threshold before showing a preview. Deliver both halves
 // of a click together so dragging never activates an app (including Wine).
-class TrayDrag {
+var TrayDrag = class TrayDrag {
     constructor(applet) {
         this.applet = applet;
     }
@@ -16,7 +16,13 @@ class TrayDrag {
 
     handleEvent(entry, event) {
         let type = event.type();
-        if (type === Clutter.EventType.BUTTON_PRESS && event.get_button() === 1) {
+        if (type === Clutter.EventType.BUTTON_PRESS) {
+            // XEmbed clients may grab the pointer to open a menu on press.
+            // Wait for X11 to release its implicit grab before forwarding
+            // either half of the click, including secondary buttons.
+            if (event.get_button() !== 1 && !entry.legacy) return Clutter.EVENT_PROPAGATE;
+            if (event.get_button() === Clutter.BUTTON_SECONDARY &&
+                (event.get_state() & Clutter.ModifierType.CONTROL_MASK)) return Clutter.EVENT_PROPAGATE;
             let device = event.get_device();
             if (!device || device.get_grabbed_actor()) return Clutter.EVENT_STOP;
             if (this.active) this.cancel();
@@ -29,12 +35,13 @@ class TrayDrag {
             return Clutter.EVENT_STOP;
         }
         if (this.entry !== entry) return Clutter.EVENT_PROPAGATE;
-        let release = type === Clutter.EventType.BUTTON_RELEASE && event.get_button() === 1;
+        let release = type === Clutter.EventType.BUTTON_RELEASE && event.get_button() === this.press.get_button();
         if (!release && type !== Clutter.EventType.MOTION) return Clutter.EVENT_PROPAGATE;
 
         let [x, y] = event.get_coords();
         let [startX, startY] = this.press.get_coords();
-        if (!this.clone && Math.max(Math.abs(x - startX), Math.abs(y - startY)) <= this.threshold) {
+        if (this.press.get_button() !== 1 ||
+            (!this.clone && Math.max(Math.abs(x - startX), Math.abs(y - startY)) <= this.threshold)) {
             if (release) {
                 let press = this.press;
                 this.cancel();
@@ -101,6 +108,4 @@ class TrayDrag {
         if (this.clone) this.clone.destroy();
         this.clone = this.entry = this.device = this.press = null;
     }
-}
-
-module.exports = {TrayDrag};
+};

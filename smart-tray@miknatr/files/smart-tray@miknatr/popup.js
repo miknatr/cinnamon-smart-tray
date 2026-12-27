@@ -10,9 +10,11 @@ const Clutter = imports.gi.Clutter;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 const Gtk = imports.gi.Gtk;
-const {isPending, prettyName, isUnstableName} = require("./identity");
 
-const {_, ngettext} = require("./i18n");
+const Me = imports.ui.extension.getCurrentExtension?.();
+const loadModule = Me ? name => Me.imports[name] : require;
+const {isPending, prettyName, isUnstableName} = loadModule("identity");
+const {_, ngettext} = loadModule("i18n");
 const CENTER = Clutter.ActorAlign.CENTER;
 
 function glyph(name, size = 16) {
@@ -40,7 +42,7 @@ function preview(app) {
     let theme = Gtk.IconTheme.get_default();
     let fallback = app.id.startsWith("xembed:steam_app_") ? "applications-games" : "application-x-executable";
     for (let candidate of [name, prettyName(app.id), fallback]) {
-        if (candidate && theme.has_icon(candidate)) {
+        if (candidate && theme.lookup_icon(candidate, 18, 0)) {
             return new St.Icon({icon_name: candidate, icon_size: 18, y_align: CENTER,
                 icon_type: candidate.endsWith("-symbolic") ? St.IconType.SYMBOLIC : St.IconType.FULLCOLOR});
         }
@@ -48,7 +50,7 @@ function preview(app) {
     return glyph("view-grid", 18);
 }
 
-class TrayPopup {
+var TrayPopup = class TrayPopup {
     constructor(applet) {
         this.applet = applet;
         this.manager = new PopupMenu.PopupMenuManager(applet);
@@ -295,6 +297,4 @@ class TrayPopup {
         this.manager.removeMenu(this.menu);
         this.menu.destroy();
     }
-}
-
-module.exports = {TrayPopup};
+};

@@ -18,7 +18,7 @@ const Pango = imports.gi.Pango;
  * Screen recording indicator (as in the stock tray applet)
  * ---------------------------------------------------------------------- */
 
-class RecorderIcon {
+var RecorderIcon = class RecorderIcon {
     constructor(applet) {
         this.applet = applet;
         this.actor = new St.BoxLayout({
@@ -77,7 +77,7 @@ class RecorderIcon {
         }
         this.actor.destroy();
     }
-}
+};
 
 
 /* ------------------------------------------------------------------------
@@ -85,7 +85,7 @@ class RecorderIcon {
  * the applet moves its actor between the two.
  * ---------------------------------------------------------------------- */
 
-class TrayIcon {
+var TrayIcon = class TrayIcon {
     constructor(applet, entry) {
         this.applet = applet;
         this.entry = entry;
@@ -341,12 +341,12 @@ class TrayIcon {
         this._tooltip.destroy();
         this.actor.destroy();
     }
-}
+};
 
 
 // Wrap the real Cinnamon.TrayIcon so a hidden icon still gets mouse,
 // scroll and crossing events. Its X11 window belongs to TrayManager.
-class LegacyIcon {
+var LegacyIcon = class LegacyIcon {
     constructor(applet, entry) {
         this.applet = applet;
         this.entry = entry;
@@ -358,7 +358,14 @@ class LegacyIcon {
         });
         this._wasReactive = entry.legacy.reactive;
         entry.legacy.reactive = false;
-        this.actor.connect("event", (_, event) => applet.drag.handleEvent(entry, event) || this._forward(event));
+        this.actor.connect("event", (_, event) => {
+            if (applet.drag.handleEvent(entry, event)) return Clutter.EVENT_STOP;
+            // Leave Ctrl+right-click to Cinnamon. Never send an unpaired release.
+            let type = event.type();
+            if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE)
+                return Clutter.EVENT_PROPAGATE;
+            return entry.legacy.handle_event(type, event);
+        });
         this.refresh();
     }
 
@@ -395,26 +402,9 @@ class LegacyIcon {
     }
 
     click(press, release) {
-        this._forward(press);
-        this._forward(release);
-    }
-
-    _forward(event) {
-        let type = event.type();
-        let press = type === Clutter.EventType.BUTTON_PRESS;
-        if (press) {
-            if (event.get_button() === Clutter.BUTTON_SECONDARY &&
-                (event.get_state() & Clutter.ModifierType.CONTROL_MASK)) return Clutter.EVENT_PROPAGATE;
-            if (this.inOverflow) this.applet.handOff(this.entry);
-        }
-        // Release the implicit X11 press grab so the client can grab
-        // the pointer for its own menu (as in Cinnamon's System Tray).
-        let grabbed = press && global.begin_modal(event.get_time(), 0);
-        try {
-            return this.entry.legacy.handle_event(type, event);
-        } finally {
-            if (grabbed) global.end_modal(event.get_time());
-        }
+        if (this.inOverflow) this.applet.handOff(this.entry);
+        this.entry.legacy.handle_event(Clutter.EventType.BUTTON_PRESS, press);
+        this.entry.legacy.handle_event(Clutter.EventType.BUTTON_RELEASE, release);
     }
 
     destroy() {
@@ -424,6 +414,4 @@ class LegacyIcon {
         this.slot.set_child(null);
         this.actor.destroy();
     }
-}
-
-module.exports = {RecorderIcon, TrayIcon, LegacyIcon};
+};

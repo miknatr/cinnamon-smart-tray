@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: smart-tray@miknatr 1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/linuxmint/cinnamon-spices-applets/"
 "issues\n"
-"POT-Creation-Date: 2026-12-27 15:40+0200\n"
+"POT-Creation-Date: 2026-12-27 16:18+0200\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -18,77 +18,77 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#. identity.js:99
+#. identity.js:101
 msgid "Unnamed icon"
 msgstr ""
 
-#. identity.js:237
+#. identity.js:239
 #, javascript-format
 msgid "Steam %s"
 msgstr ""
 
-#. popup.js:63
+#. popup.js:65
 msgid "Remove the other tray from the panel"
 msgstr ""
 
-#. popup.js:74
+#. popup.js:76
 msgid "No hidden icons"
 msgstr ""
 
-#. popup.js:81 popup.js:83 popup.js:114
+#. popup.js:83 popup.js:85 popup.js:116
 msgid "Manage icons"
 msgstr ""
 
-#. popup.js:89
+#. popup.js:91
 msgid "Show on panel"
 msgstr ""
 
-#. popup.js:90
+#. popup.js:92
 msgid "Back to hidden icons"
 msgstr ""
 
-#. popup.js:119
+#. popup.js:121
 msgid "All icons"
 msgstr ""
 
-#. popup.js:120
+#. popup.js:122
 msgid "Show all on panel"
 msgstr ""
 
-#. popup.js:121
+#. popup.js:123
 msgid "Hide all"
 msgstr ""
 
-#. popup.js:122
+#. popup.js:124
 msgid "Forget inactive apps"
 msgstr ""
 
-#. popup.js:166
+#. popup.js:168
 #, javascript-format
 msgid "%d hidden icon"
 msgid_plural "%d hidden icons"
 msgstr[0] ""
 msgstr[1] ""
 
-#. popup.js:240
+#. popup.js:242
 msgid "No tray icons yet"
 msgstr ""
 
-#. popup.js:245
+#. popup.js:247
 msgid "Not running"
 msgstr ""
 
-#. popup.js:274
+#. popup.js:276
 #, javascript-format
 msgid "%s, shown on panel"
 msgstr ""
 
-#. popup.js:274
+#. popup.js:276
 #, javascript-format
 msgid "%s, hidden"
 msgstr ""
 
-#. popup.js:280 popup.js:286
+#. popup.js:282 popup.js:288
 #, javascript-format
 msgid "Forget %s"
 msgstr ""

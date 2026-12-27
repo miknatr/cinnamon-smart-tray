@@ -14,11 +14,13 @@ jobs:
       - name: Install check dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext python3-pil shellcheck
+          sudo apt-get install -y gettext python3-pil python3-yaml shellcheck
       - name: Check syntax, metadata, assets and installer
         run: |
           shellcheck install.sh tests/*.sh
           tests/check.sh
+      - name: Scan the complete submission with Linux Mint's Pattern Check
+        run: tests/pattern-check.sh
       - name: Run the reviewed Cinnamon Spices validator
         env:
           REVISION: fe68fcb2d423d61a2bac02016e2d1bf6c013b127

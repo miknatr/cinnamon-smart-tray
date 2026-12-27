@@ -31,11 +31,15 @@ const BUTTON_ICONS = {
 // How long an icon may stay unidentified before it is shown under its name.
 const SETTLE_TIMEOUT_MS = 3000;
 
+// Use the native importer on 6.8. The 6.6 loader injects its own local
+// resolver and clears its cache on reload. imports.applets keeps stale code.
+const Me = imports.ui.extension.getCurrentExtension?.();
+const loadModule = Me ? name => Me.imports[name] : require;
 const {AppNames, isPending, prettyName, isProgramId, isUnstableName, sortableName,
-       buildTrayProgramMap, legacyName, isBattleNet} = require("./identity");
-const {RecorderIcon, TrayIcon, LegacyIcon} = require("./icons");
-const {TrayPopup} = require("./popup");
-const {TrayDrag} = require("./drag");
+       buildTrayProgramMap, legacyName, isBattleNet} = loadModule("identity");
+const {RecorderIcon, TrayIcon, LegacyIcon} = loadModule("icons");
+const {TrayPopup} = loadModule("popup");
+const {TrayDrag} = loadModule("drag");
 
 class SmartTrayApplet extends Applet.Applet {
     constructor(metadata, orientation, panelHeight, instanceId) {
@@ -275,7 +279,8 @@ class SmartTrayApplet extends Applet.Applet {
         });
         // The dispatcher often still owns the tray after the stock applet
         // is removed. Starting it twice loses already-running X11 icons.
-        let selection = "_NET_SYSTEM_TRAY_S" + Gdk.Screen.get_default().get_number();
+        // Match the X screen used by Cinnamon's NaTrayManager, not a monitor index.
+        let selection = "_NET_SYSTEM_TRAY_S" + imports.gi.GdkX11.x11_get_default_screen();
         let owner = Gdk.selection_owner_get(Gdk.Atom.intern(selection, false));
         if (owner && owner.get_window_type() !== Gdk.WindowType.FOREIGN) {
             this.dispatcher.redisplay();

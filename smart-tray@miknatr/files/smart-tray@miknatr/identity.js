@@ -7,7 +7,9 @@ const Cinnamon = imports.gi.Cinnamon;
 const Gio = imports.gi.Gio;
 const GLib = imports.gi.GLib;
 
-const {_} = require("./i18n");
+const Me = imports.ui.extension.getCurrentExtension?.();
+const loadModule = Me ? name => Me.imports[name] : require;
+const {_} = loadModule("i18n");
 const XAPP_PREFIX = "org.x.statusicon.";
 
 // Each unidentified icon gets a session-only key. Older profiles used
@@ -110,7 +112,7 @@ function stripExtension(name) {
     return name.replace(/\.(py|bin|sh|appimage|exe)$/i, "");
 }
 
-class AppNames {
+var AppNames = class AppNames {
     constructor() {
         this._index = null;
     }
@@ -160,7 +162,7 @@ class AppNames {
         let key = stripExtension(id.startsWith("app:") ? id.substring(4) : id.toLowerCase());
         return this._index.get("id:" + key) || this._index.get("exe:" + key) || null;
     }
-}
+};
 
 /* ------------------------------------------------------------------------
  * Which program is behind a tray icon
@@ -195,7 +197,7 @@ async function programId(bus, cancel) {
     return "app:" + name.toLowerCase();
 }
 
-async function buildTrayProgramMap(wanted, cancel) {
+var buildTrayProgramMap = async function(wanted, cancel) {
     let reply = await dbusCall(cancel, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
         "org.freedesktop.DBus.Properties", "Get",
         new GLib.Variant("(ss)", ["org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems"]), "(v)");
@@ -228,7 +230,7 @@ async function buildTrayProgramMap(wanted, cancel) {
         }
     }));
     return map;
-}
+};
 
 // The Steam shortcut number is local to this installation. Never change
 // the saved XEmbed key when the title or the friendly name changes.
@@ -237,13 +239,19 @@ function legacyName(role, title) {
     return title || (steam ? _("Steam %s").format(steam[1]) : null);
 }
 
-async function isBattleNet(role, cancel) {
+var isBattleNet = async function(role, cancel) {
     let steam = /^steam_app_([0-9]+)$/.exec(role);
     if (!steam) return false;
-    let prefix = "/steamapps/compatdata/" + steam[1] + "/pfx/drive_c/Program Files (x86)/Battle.net";
-    for (let root of ["/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/data/Steam"]) {
+    let home = GLib.get_home_dir();
+    let roots = [
+        GLib.build_filenamev([GLib.get_user_data_dir(), "Steam"]),
+        GLib.build_filenamev([home, ".steam", "steam"]),
+        GLib.build_filenamev([home, ".var", "app", "com.valvesoftware.Steam", "data", "Steam"])
+    ];
+    for (let root of roots) {
         if (cancel.is_cancelled()) return false;
-        let file = Gio.File.new_for_path(GLib.get_home_dir() + root + prefix);
+        let file = Gio.File.new_for_path(GLib.build_filenamev([root, "steamapps", "compatdata",
+            steam[1], "pfx", "drive_c", "Program Files (x86)", "Battle.net"]));
         let found = await new Promise(resolve => {
             file.query_info_async("standard::type", Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
                 cancel, (source, result) => {
@@ -257,9 +265,4 @@ async function isBattleNet(role, cancel) {
         if (found) return true;
     }
     return false;
-}
-
-module.exports = {
-    AppNames, isPending, prettyName, isProgramId, isUnstableName, sortableName,
-    buildTrayProgramMap, legacyName, isBattleNet
 };
