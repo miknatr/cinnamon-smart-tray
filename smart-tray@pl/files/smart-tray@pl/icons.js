@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Tray Overflow - https://github.com/electricar/tray-overflow
+// Copyright (C) 2026 electricar
+// Smart Tray is derived from Tray Overflow 2.1 and the Cinnamon tray applets.
+
+const Tooltips = imports.ui.tooltips;
+const Main = imports.ui.main;
+const Mainloop = imports.mainloop;
+const Cinnamon = imports.gi.Cinnamon;
+const St = imports.gi.St;
+const Clutter = imports.gi.Clutter;
+const Gtk = imports.gi.Gtk;
+const XApp = imports.gi.XApp;
+const GLib = imports.gi.GLib;
+const Pango = imports.gi.Pango;
+
+/* ------------------------------------------------------------------------
+ * Screen recording indicator (as in the stock tray applet)
+ * ---------------------------------------------------------------------- */
+
+class RecorderIcon {
+    constructor(applet) {
+        this.applet = applet;
+        this.actor = new St.BoxLayout({
+            style_class: "applet-box",
+            reactive: false,
+            visible: false,
+            x_expand: true,
+            y_expand: true
+        });
+
+        this.icon_holder = new St.Bin();
+        this.iconSize = this.applet.getPanelIconSize(St.IconType.FULLCOLOR);
+        this.actor.add_actor(this.icon_holder);
+
+        this._indicator = new St.DrawingArea();
+        this._indicator.connect("repaint", area => this._paint(area));
+        this.icon_holder.add_actor(this._indicator);
+
+        this._recordListenerId = Main.screenRecorder.connect("recording", () => this._recordingStateChanged());
+        this._recordingStateChanged();
+
+        this.refresh();
+    }
+
+    _recordingStateChanged() {
+        this.actor.visible = Main.screenRecorder.recording;
+        this._indicator.queue_repaint();
+    }
+
+    _paint(area) {
+        let [width, height] = area.get_surface_size();
+        let size = Math.max(width, height);
+        let border = area.get_theme_node().get_foreground_color();
+        let cr = area.get_context();
+
+        Clutter.cairo_set_source_color(cr, new Clutter.Color({ red: 255, green: 0, blue: 0, alpha: 255 }));
+        cr.arc(width / 2, height / 2, size / 4.0, 0.0, 2.0 * Math.PI);
+        cr.fillPreserve();
+        Clutter.cairo_set_source_color(cr, border);
+        cr.stroke();
+        cr.$dispose();
+    }
+
+    refresh() {
+        let vertical = this.applet.orientation == St.Side.LEFT || this.applet.orientation == St.Side.RIGHT;
+        this.actor.vertical = vertical;
+        this.iconSize = this.applet.getPanelIconSize(St.IconType.FULLCOLOR);
+        this._indicator.set_size(this.iconSize, this.iconSize);
+        this._indicator.queue_repaint();
+    }
+
+    destroy() {
+        if (this._recordListenerId > 0) {
+            Main.screenRecorder.disconnect(this._recordListenerId);
+            this._recordListenerId = 0;
+        }
+        this.actor.destroy();
+    }
+}
+
+
+/* ------------------------------------------------------------------------
+ * One tray icon. It lives either in the panel or in the overflow popup;
+ * the applet moves its actor between the two.
+ * ---------------------------------------------------------------------- */
+
+class TrayIcon {
+    constructor(applet, entry) {
+        this.applet = applet;
+        this.entry = entry;
+        this.proxy = entry.proxy;
+        this.inOverflow = false;
+        this._timers = new Set();
+        this._loaderHandle = null;
+
+        this.actor = new St.BoxLayout({
+            style_class: "applet-box",
+            reactive: !global.settings.get_boolean("panel-edit-mode"),
+            track_hover: true,
+            // Fill the space, or the app's menu would be placed inside the panel.
+            x_expand: true,
+            y_expand: true
+        });
+
+        this.icon_holder = new St.Bin();
+        this.label = new St.Label({ "y-align": St.Align.END });
+        this.actor.add_actor(this.icon_holder);
+        this.actor.add_actor(this.label);
+
+        this._tooltip = new Tooltips.PanelItemTooltip(this, "", applet.orientation);
+
+        this.actor.connect("event", (_, event) => {
+            if (event.type() === Clutter.EventType.BUTTON_PRESS) {
+                this._tooltip.hide();
+                this._tooltip.preventShow = true;
+            }
+            return applet.drag.handleEvent(entry, event);
+        });
+        this.actor.connect("button-press-event", (_, e) => this._onButtonPress(e));
+        this.actor.connect("button-release-event", (_, e) => this._onButtonRelease(e));
+        this.actor.connect("scroll-event", (a, e) => this._onScroll(a, e));
+        this.actor.connect("enter-event", () => { this._tooltip.preventShow = false; });
+
+        this._propsId = this.proxy.connect("g-properties-changed", (p, changed) => this._onPropertiesChanged(changed));
+
+        this.refresh();
+    }
+
+    setOverflow(inOverflow) {
+        if (this.inOverflow === inOverflow) return;
+        this.inOverflow = inOverflow;
+        this.refresh();
+    }
+
+    get isVisible() {
+        return !!this.proxy.visible;
+    }
+
+    _onPropertiesChanged(changed) {
+        let props = changed.deep_unpack();
+
+        if ("IconName" in props) this._setIconName(this.proxy.icon_name);
+        if ("TooltipText" in props) this._setTooltipText(this.proxy.tooltip_text);
+        if ("Label" in props) this._setLabel(this.proxy.label);
+        if ("Visible" in props) this.actor.visible = this.isVisible;
+        if (("PrimaryMenuIsOpen" in props && !this.proxy.primary_menu_is_open) ||
+            ("SecondaryMenuIsOpen" in props && !this.proxy.secondary_menu_is_open)) {
+            this.actor.sync_hover();
+        }
+    }
+
+    refresh() {
+        let vertical = !this.inOverflow &&
+            (this.applet.orientation == St.Side.LEFT || this.applet.orientation == St.Side.RIGHT);
+        this.actor.vertical = vertical;
+
+        // In the panel the icon fills its slot (the app's menu is placed by
+        // it); in the popup grid it keeps its natural size.
+        this.actor.x_expand = !this.inOverflow;
+        this.actor.y_expand = !this.inOverflow;
+        this.actor.set_style_class_name(this.inOverflow ? "smart-tray-tile" : vertical ? "applet-box vertical" : "applet-box");
+
+        this._setIconName(this.proxy.icon_name);
+        this._setLabel(this.proxy.label);
+        this._setTooltipText(this.proxy.tooltip_text);
+        this.actor.visible = this.isVisible;
+        this.actor.queue_relayout();
+    }
+
+    _iconSize(type) {
+        return this.inOverflow ? this.applet.overflowIconSize : this.applet.getPanelIconSize(type);
+    }
+
+    _setIconName(iconName) {
+        this._loaderHandle = null;
+        if (!iconName) {
+            this.icon_holder.hide();
+            return;
+        }
+
+        let type = iconName.match(/symbolic/) ? St.IconType.SYMBOLIC : St.IconType.FULLCOLOR;
+        let size = this._iconSize(type);
+        if (this.proxy.icon_size !== size) this.proxy.icon_size = size;
+
+        // Symbolic icons are assumed to be square and suitable for an St.Icon.
+        if (iconName.includes("/") && type != St.IconType.SYMBOLIC) {
+            this._loaderHandle = St.TextureCache.get_default().load_image_from_file_async(
+                iconName,
+                // In a horizontal panel the image may be wider than tall.
+                (this.actor.vertical || this.inOverflow) ? size : -1,
+                size,
+                (cache, handle, actor) => {
+                    if (handle !== this._loaderHandle) return;   // a newer icon is on its way
+                    this.icon_holder.child = actor;
+                    this.icon_holder.show();
+                });
+            return;
+        }
+
+        this.icon_holder.child = new St.Icon({ icon_type: type, icon_size: size, icon_name: iconName });
+        this.icon_holder.show();
+    }
+
+    _setTooltipText(text) {
+        this._tooltip.preventShow = !text;
+        // Some clients use literal angle brackets (e.g. CopyQ's image
+        // placeholder). Avoid feeding invalid markup to ClutterText.
+        try {
+            Pango.parse_markup(text || "", -1, "");
+            this._tooltip.set_markup(text || "");
+        } catch (e) {
+            this._tooltip.set_text(text || "");
+        }
+        if (this._tooltip.visible) {
+            this._tooltip.hide();
+            this._tooltip.show();
+        }
+    }
+
+    _setLabel(text) {
+        this.label.set_text(text || "");
+        let horizontal = this.applet.orientation == St.Side.TOP || this.applet.orientation == St.Side.BOTTOM;
+        this.label.visible = !this.inOverflow && horizontal && !!text;
+    }
+
+    _positionInfo() {
+        let alloc = Cinnamon.util_get_transformed_allocation(this.actor);
+        let x = Math.round(alloc.x1 / global.ui_scale);
+        let y = Math.round(alloc.y1 / global.ui_scale);
+        let w = Math.round((alloc.x2 - alloc.x1) / global.ui_scale);
+        let h = Math.round((alloc.y2 - alloc.y1) / global.ui_scale);
+
+        switch (this.applet.orientation) {
+            case St.Side.TOP:
+                return [x, y + h, Gtk.PositionType.TOP];
+            case St.Side.LEFT:
+                return [x + w, y, Gtk.PositionType.LEFT];
+            case St.Side.RIGHT:
+                return [x, y, Gtk.PositionType.RIGHT];
+            case St.Side.BOTTOM:
+            default:
+                return [x, y, Gtk.PositionType.BOTTOM];
+        }
+    }
+
+    click(press, release) {
+        this._onButtonPress(press);
+        this._onButtonRelease(release);
+    }
+
+    _onButtonPress(event) {
+        // Ctrl + right click opens the applet's own menu (as in the stock tray).
+        if (event.get_button() == Clutter.BUTTON_SECONDARY && (event.get_state() & Clutter.ModifierType.CONTROL_MASK)) {
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        let [x, y, o] = this._positionInfo();
+        this.proxy.call_button_press(x, y, event.get_button(), event.get_time(), o, null, null);
+        this._pressedButton = event.get_button();
+        return Clutter.EVENT_STOP;
+    }
+
+    _onButtonRelease(event) {
+        let button = event.get_button();
+        let [x, y, o] = this._positionInfo();
+
+        if (button !== this._pressedButton) return Clutter.EVENT_STOP;
+        this._pressedButton = 0;
+        if (!this.inOverflow) {
+            this.proxy.call_button_release(x, y, button, event.get_time(), o, null, null);
+            return Clutter.EVENT_STOP;
+        }
+
+        // In the popup: give up the popup's pointer grab (it stays visible),
+        // then forward the release so the app can open its menu on top.
+        this.applet.handOff(this.proxy);
+        global.stage.set_key_focus(null);
+
+        let id = Mainloop.timeout_add(50, () => {
+            this._timers.delete(id);
+            this.proxy.call_button_release(x, y, button, Clutter.CURRENT_TIME, o, null, null);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._timers.add(id);
+        return Clutter.EVENT_STOP;
+    }
+
+    _onScroll(actor, event) {
+        let direction = event.get_scroll_direction();
+        if (direction == Clutter.ScrollDirection.SMOOTH) return Clutter.EVENT_STOP;
+
+        let map = {};
+        map[Clutter.ScrollDirection.UP] = [XApp.ScrollDirection.UP, -1];
+        map[Clutter.ScrollDirection.DOWN] = [XApp.ScrollDirection.DOWN, 1];
+        map[Clutter.ScrollDirection.LEFT] = [XApp.ScrollDirection.LEFT, -1];
+        map[Clutter.ScrollDirection.RIGHT] = [XApp.ScrollDirection.RIGHT, 1];
+
+        if (map[direction]) {
+            let [dir, delta] = map[direction];
+            this.proxy.call_scroll(delta, dir, event.get_time(), null, null);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    destroy() {
+        for (let id of this._timers) Mainloop.source_remove(id);
+        this._timers.clear();
+        if (this._propsId) {
+            this.proxy.disconnect(this._propsId);
+            this._propsId = 0;
+        }
+        this._loaderHandle = null;
+        this._tooltip.destroy();
+        this.actor.destroy();
+    }
+}
+
+
+// Wrap the real Cinnamon.TrayIcon so a hidden icon still gets mouse,
+// scroll and crossing events. Its X11 window belongs to TrayManager.
+class LegacyIcon {
+    constructor(applet, entry) {
+        this.applet = applet;
+        this.entry = entry;
+        this.inOverflow = false;
+        this.slot = new St.Bin({child: entry.legacy});
+        this.actor = new St.Bin({
+            reactive: !global.settings.get_boolean("panel-edit-mode"),
+            track_hover: true, child: this.slot
+        });
+        entry.legacy.reactive = false;
+        this.actor.connect("event", (_, event) => applet.drag.handleEvent(entry, event) || this._forward(event));
+        this.refresh();
+    }
+
+    get isVisible() {
+        return true;
+    }
+
+    setOverflow(hidden) {
+        this.inOverflow = hidden;
+        this.refresh();
+    }
+
+    refresh() {
+        let vertical = this.applet.manager_container.vertical;
+        this.actor.set_style_class_name(this.inOverflow ? "smart-tray-tile" :
+            vertical ? "applet-box vertical" : "applet-box");
+        let size = (this.inOverflow ? this.applet.overflowIconSize :
+            this.applet.getPanelIconSize(St.IconType.FULLCOLOR)) * global.ui_scale;
+        this.slot.set_size(size, size);
+
+        // Proton draws into a fixed native square (often 20px). Resizing
+        // the X window alone leaves the image in the top left on HiDPI.
+        // Keep the window at its requested size and scale Cinnamon's clone.
+        let icon = this.entry.legacy;
+        let native = size;
+        if (this.entry.role.startsWith("steam_app_") && icon.window) {
+            let [, width] = icon.window.get_preferred_width();
+            let [, height] = icon.window.get_preferred_height();
+            if (width === height && width >= 12) native = Math.min(width, size);
+        }
+        icon.set_size(native, native);
+        icon.set_pivot_point(0.5, 0.5);
+        icon.set_scale(size / native, size / native);
+    }
+
+    click(press, release) {
+        this._forward(press);
+        this._forward(release);
+    }
+
+    _forward(event) {
+        let type = event.type();
+        let press = type === Clutter.EventType.BUTTON_PRESS;
+        if (press) {
+            if (event.get_button() === Clutter.BUTTON_SECONDARY &&
+                (event.get_state() & Clutter.ModifierType.CONTROL_MASK)) return Clutter.EVENT_PROPAGATE;
+            if (this.inOverflow) this.applet.handOff(null);
+        }
+        // Release the implicit X11 press grab so the client can grab
+        // the pointer for its own menu (as in Cinnamon's System Tray).
+        let grabbed = press && global.begin_modal(event.get_time(), 0);
+        try {
+            return this.entry.legacy.handle_event(type, event);
+        } finally {
+            if (grabbed) global.end_modal(event.get_time());
+        }
+    }
+
+    destroy() {
+        this.entry.legacy.set_scale(1, 1);
+        this.entry.legacy.set_pivot_point(0, 0);
+        this.slot.set_child(null);
+        this.actor.destroy();
+    }
+}
+
+module.exports = {RecorderIcon, TrayIcon, LegacyIcon};

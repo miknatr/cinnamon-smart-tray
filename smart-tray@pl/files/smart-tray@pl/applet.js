@@ -1,0 +1,867 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Tray Overflow - https://github.com/electricar/tray-overflow
+// Copyright (C) 2026 electricar
+// Smart Tray is derived from Tray Overflow 2.1 and the Cinnamon tray applets.
+
+const Applet = imports.ui.applet;
+const Settings = imports.ui.settings;
+const Main = imports.ui.main;
+const Tooltips = imports.ui.tooltips;
+const SignalManager = imports.misc.signalManager;
+const Mainloop = imports.mainloop;
+const Cinnamon = imports.gi.Cinnamon;
+const St = imports.gi.St;
+const Clutter = imports.gi.Clutter;
+const Gio = imports.gi.Gio;
+const GLib = imports.gi.GLib;
+const Gdk = imports.gi.Gdk;
+const Gtk = imports.gi.Gtk;
+const XApp = imports.gi.XApp;
+const Meta = imports.gi.Meta;
+
+const HORIZONTAL_STYLE = "padding-left: 2px; padding-right: 2px; padding-top: 0; padding-bottom: 0";
+const VERTICAL_STYLE = "padding-left: 0; padding-right: 0; padding-top: 2px; padding-bottom: 2px";
+
+// Icons for the panel button (first one the icon theme has is used).
+const BUTTON_ICONS = {
+    dots: ["view-more-symbolic", "view-more-horizontal-symbolic", "open-menu-symbolic"],
+    grid: ["view-app-grid-symbolic", "view-grid-symbolic", "view-app-grid"]
+};
+
+// How long an icon may stay unidentified before it is shown under its name.
+const SETTLE_TIMEOUT_MS = 3000;
+
+const {AppNames, UNTITLED, prettyName, isProgramId, isUnstableName, sortableName,
+       programIdForPid, pidForBusName, buildTrayProgramMap, legacyName} = require("./identity");
+const {RecorderIcon, TrayIcon, LegacyIcon} = require("./icons");
+const {TrayPopup} = require("./popup");
+const {TrayDrag} = require("./drag");
+
+class SmartTrayApplet extends Applet.Applet {
+    constructor(metadata, orientation, panelHeight, instanceId) {
+        super(orientation, panelHeight, instanceId);
+
+        this.uuid = metadata.uuid;
+        this.orientation = orientation;
+        this.setAllowedLayout(Applet.AllowedLayout.BOTH);
+
+        this.actor.remove_style_class_name("applet-box");
+        this.actor.set_important(true);
+
+        this.settings = new Settings.AppletSettings(this, this.uuid, instanceId);
+        this.settings.bind("hide-new-icons", "hideNewIcons", () => this._onHideNewChanged());
+        this.settings.bind("columns", "columns", () => this.popup.layout());
+        this.settings.bind("overflow-icon-size", "overflowIconSize", () => this._refreshIcons());
+        this.settings.bind("debug-log", "debugLog", null);
+        this.settings.bind("button-icon", "buttonIcon", () => this._setChevronIcon());
+        this.settings.bind("use-custom-icon", "useCustomIcon", () => this._setChevronIcon());
+        this.settings.bind("button-custom-icon", "buttonCustomIcon", () => this._setChevronIcon());
+        this.settings.bind("show-count", "showCount", () => this.popup.layout());
+        this.settings.bind("open-on-hover", "openOnHover", () => this._onOpenOnHoverChanged());
+        this.settings.bind("hover-delay", "hoverDelay", null);
+        this.settings.bind("close-delay", "closeDelay", null);
+
+        this._appNames = new AppNames();
+        this.entries = Object.create(null);
+        this._legacy = new Map();
+        this._nextKey = 0;
+        this._handoff = null;
+        this._removed = false;
+
+        this.signals = new SignalManager.SignalManager(null);
+
+        // Panel: [^] [visible icons ...] [recording indicator]
+        let vertical = orientation == St.Side.LEFT || orientation == St.Side.RIGHT;
+        this.manager_container = new St.BoxLayout({ vertical: vertical, style: vertical ? VERTICAL_STYLE : HORIZONTAL_STYLE });
+        this.actor.add_actor(this.manager_container);
+
+        // The panel button: icon, plus optionally the number of hidden icons.
+        this._chevronIcon = new St.Icon({ icon_type: St.IconType.SYMBOLIC });
+        this._chevronCount = new St.Label({ style_class: "applet-label", y_align: Clutter.ActorAlign.CENTER, visible: false });
+        this._chevron = new St.BoxLayout({ style_class: "applet-box", reactive: true, track_hover: true });
+        this._chevron.add_actor(this._chevronIcon);
+        this._chevron.add_actor(this._chevronCount);
+        this._chevron.connect("enter-event", () => this._onChevronEnter());
+        this._chevron.connect("leave-event", () => this._cancelHoverOpen());
+        this._chevronTooltip = new Tooltips.Tooltip(this._chevron, "");
+        this.manager_container.add_actor(this._chevron);
+        this._setChevronIcon();
+
+        this._recorder = Main.screenRecorder ? new RecorderIcon(this) : null;
+        if (this._recorder) this.manager_container.add_actor(this._recorder.actor);
+
+        this.drag = new TrayDrag(this);
+        this.popup = new TrayPopup(this);
+        this.menu = this.popup.menu;
+        this.menuManager = this.popup.manager;
+
+        this.monitor = new XApp.StatusIconMonitor();
+        this.signals.connect(this.monitor, "icon-added", (m, proxy) => this._onIconAdded(proxy));
+        this.signals.connect(this.monitor, "icon-removed", (m, proxy) => this._onIconRemoved(proxy));
+
+        this.signals.connect(Gtk.IconTheme.get_default(), "changed", () => this._refreshIcons());
+        this.signals.connect(global.settings, "changed::panel-edit-mode", () => this._onPanelEditModeChanged());
+        // Icons other applets display themselves (e.g. the network applet's).
+        this.signals.connect(Main.systrayManager, "changed", () => this._placeAll());
+        // Listen to the panel directly: the applet holds symbolic and full-colour icons.
+        this.signals.connect(this.panel, "icon-size-changed", () => this._refreshIcons());
+        this.signals.connect(global, "scale-changed", () => this._onScaleChanged());
+        try {
+            this.signals.connect(Cinnamon.AppSystem.get_default(), "installed-changed", () => {
+                this._appNames.invalidate();
+                this.popup.refresh();
+            });
+        } catch (e) { /* ignore */ }
+    }
+
+    _displayName(id) {
+        if (id.startsWith("xembed:")) {
+            let role = prettyName(id);
+            let entry = Object.values(this.entries).find(e => e.id === id);
+            return entry?.name || this._appNames.lookup(role) || legacyName(role, "") || role;
+        }
+        return this._appNames.lookup(id) || prettyName(id);
+    }
+
+    _log(msg) {
+        if (this.debugLog) global.log("Smart Tray: " + msg);
+    }
+
+    /* ---------- settings ---------- */
+
+    _getList(key) {
+        let v = this.settings.getValue(key);
+        return Array.isArray(v) ? v.slice() : [];
+    }
+
+    // The user's choice. Unnamed icons (apps still starting) stay out of the
+    // panel unless "(unnamed icon)" is set to Panel.
+    _isHidden(id) {
+        if (id === UNTITLED) return !this._getList("shown-list").includes(id);
+        return this._getList("hidden-list").includes(id);
+    }
+
+    _hasSettings(id) {
+        return this._getList("hidden-list").includes(id) ||
+               this._getList("shown-list").includes(id);
+    }
+
+    _setHidden(id, hidden) {
+        let hiddenList = this._getList("hidden-list").filter(n => n !== id);
+        let shownList = this._getList("shown-list").filter(n => n !== id);
+        if (hidden) hiddenList.push(id);
+        else shownList.push(id);
+        this.settings.setValue("hidden-list", hiddenList);
+        this.settings.setValue("shown-list", shownList);
+
+        this._placeAll();
+    }
+
+    _forgetId(id) {
+        for (let key of ["hidden-list", "shown-list", "icon-order"]) {
+            let list = this._getList(key);
+            if (list.includes(id)) this.settings.setValue(key, list.filter(n => n !== id));
+        }
+    }
+
+    // Copy placement when switching from a temporary id to a stable one.
+    _mergeInto(from, to, onlyMissing) {
+        let hidden = this._getList("hidden-list");
+        let shown = this._getList("shown-list");
+
+        let toHasState = hidden.includes(to) || shown.includes(to);
+        if ((hidden.includes(from) || shown.includes(from)) && !(onlyMissing && toHasState)) {
+            let intoHidden = hidden.includes(from);
+            hidden = hidden.filter(n => n !== to);
+            shown = shown.filter(n => n !== to);
+            (intoHidden ? hidden : shown).push(to);
+            this.settings.setValue("hidden-list", hidden);
+            this.settings.setValue("shown-list", shown);
+        }
+    }
+
+    on_show_all_clicked() {
+        this.setAllHidden(false);
+    }
+
+    setAllHidden(hidden) {
+        let all = this.popup.apps().map(app => app.id);
+        this.settings.setValue("hidden-list", hidden ? all : []);
+        this.settings.setValue("shown-list", hidden ? [] : all);
+        this._placeAll();
+    }
+
+    _onHideNewChanged() {
+        if (!this.hideNewIcons) return;
+        for (let entry of Object.values(this.entries)) {
+            if (entry.settled && !this._hasSettings(entry.id)) this._setHidden(entry.id, true);
+        }
+    }
+
+    /* ---------- icons coming and going ---------- */
+
+    // Cinnamon owns these actors. Like systray@cinnamon.org, detach them
+    // before redisplay and let the dispatcher manage the X11 selection.
+    on_applet_added_to_panel() {
+        if (Meta.is_wayland_compositor()) return;
+        this.signals.connect(global.settings, "changed::enabled-applets", () => this._syncLegacy());
+        this._syncLegacy();
+    }
+
+    _clearLegacy() {
+        for (let entry of this._legacy.values()) {
+            this._destroyEntry(entry);
+            delete this.entries[entry.key];
+        }
+        this._legacy.clear();
+        this._afterPlacementChange();
+    }
+
+    _syncLegacy() {
+        // A Cinnamon.TrayIcon can only have one parent. When both applets
+        // are configured, leave it with System Tray until that is removed.
+        let enabled = global.settings.get_strv("enabled-applets").map(item => item.split(":")[3]);
+        if (this._removed || !enabled.includes(this.uuid)) return;
+        let stock = enabled.includes("systray@cinnamon.org");
+        if (stock && this.dispatcher) {
+            global.trayReloading = true;
+            this.signals.disconnect(null, this.dispatcher);
+            this.dispatcher = null;
+            this._clearLegacy();
+        }
+        if (stock || this.dispatcher) return;
+        this.dispatcher = Main.statusIconDispatcher;
+        this.signals.connect(this.dispatcher, "status-icon-added", (_, icon, role) => {
+            if (this._legacy.has(icon)) return;
+            let key = "legacy-" + this._nextKey++;
+            let entry = {key, role, legacy: icon, name: legacyName(role, icon.title)};
+            this.entries[key] = entry;
+            this._legacy.set(icon, entry);
+            this._settle(entry, "xembed:" + role);
+        });
+        this.signals.connect(this.dispatcher, "status-icon-removed", (_, icon) => {
+            let entry = this._legacy.get(icon);
+            if (!entry) return;
+            this._destroyEntry(entry);
+            this._legacy.delete(icon);
+            delete this.entries[entry.key];
+            this._afterPlacementChange();
+        });
+        this.signals.connect(this.dispatcher, "before-redisplay", () => this._clearLegacy());
+        // The dispatcher often still owns the tray after the stock applet
+        // is removed. Starting it twice loses already-running X11 icons.
+        let selection = "_NET_SYSTEM_TRAY_S" + Gdk.Screen.get_default().get_number();
+        let owner = Gdk.selection_owner_get(Gdk.Atom.intern(selection, false));
+        if (owner && owner.get_window_type() !== Gdk.WindowType.FOREIGN) {
+            global.trayReloading = false;
+            this.dispatcher.redisplay();
+        } else {
+            this.dispatcher.start(this.actor.get_parent().get_parent());
+        }
+        this._orientTray();
+    }
+
+    _orientTray() {
+        if (this.dispatcher) this.dispatcher.set_tray_orientation(this.manager_container.vertical
+            ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL);
+    }
+
+    _key(proxy) {
+        return proxy.get_name() + proxy.get_object_path();
+    }
+
+    _onIconAdded(proxy) {
+        let key = this._key(proxy);
+        if (this.entries[key]) return;
+
+        let entry = {
+            key: key,
+            proxy: proxy,
+            role: "",          // the name the icon has right now (lower case)
+            id: null,          // the id settings are stored under, once known
+            progId: null,      // program id, kept through any later renames
+            settled: false,
+            idSeq: 0,
+            icon: null,
+            settleTimer: 0,
+            propsId: 0
+        };
+        this.entries[key] = entry;
+
+        entry.propsId = proxy.connect("g-properties-changed", (p, changed) => {
+            let props = changed.deep_unpack();
+            if ("Name" in props) this._identify(entry);
+            if ("Visible" in props) this._layoutGridLater();
+        });
+
+        this._log("icon added: \"" + (proxy.name || "") + "\"");
+        this._identify(entry);
+    }
+
+    _onIconRemoved(proxy) {
+        let entry = this.entries[this._key(proxy)];
+        if (!entry) return;
+
+        this._log("icon removed: " + (entry.id || entry.role));
+        this._destroyEntry(entry);
+        delete this.entries[entry.key];
+        this._afterPlacementChange();
+    }
+
+    _destroyEntry(entry) {
+        if (this._handoff && entry.proxy && this._handoff.proxy === entry.proxy) this.closeOverflow();
+        if (entry.settleTimer) {
+            Mainloop.source_remove(entry.settleTimer);
+            entry.settleTimer = 0;
+        }
+        if (entry.propsId) {
+            entry.proxy.disconnect(entry.propsId);
+            entry.propsId = 0;
+        }
+        if (entry.icon) {
+            if (this.drag.entry === entry) this.drag.cancel();
+            entry.icon.destroy();
+            entry.icon = null;
+        }
+    }
+
+    /* ---------- identifying icons ----------
+     * An icon is only shown once we know which app it belongs to (usually a
+     * few milliseconds); until then it is invisible, so nothing flashes in
+     * the panel while apps start. */
+
+    _identify(entry) {
+        entry.role = (entry.proxy.name || "").toLowerCase();
+
+        // Known program: renames don't change anything.
+        if (entry.progId) return;
+
+        let seq = ++entry.idSeq;
+        let raw = entry.proxy.name || "";
+
+        if (!entry.settled && !entry.settleTimer) {
+            entry.settleTimer = Mainloop.timeout_add(SETTLE_TIMEOUT_MS, () => {
+                entry.settleTimer = 0;
+                if (!entry.settled) this._settle(entry, entry.role && !isUnstableName(entry.role) ? entry.role : UNTITLED);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+
+        if (!raw) return;   // nameless: wait for the name (or the timeout)
+
+        if (isUnstableName(raw)) {
+            pidForBusName(raw).then(pid => programIdForPid(pid)).then(prog => {
+                if (this._removed || seq !== entry.idSeq || this.entries[entry.key] !== entry) return;
+                if (prog) this._settle(entry, prog);
+            }).catch(e => global.logError("Smart Tray: " + e));
+            return;
+        }
+
+        entry.waitingForMap = seq;
+        this._scheduleResolve();
+    }
+
+    _scheduleResolve() {
+        if (this._resolveId) return;
+        this._resolveId = Mainloop.timeout_add(250, () => {
+            this._resolveId = 0;
+            this._resolveFromTrayService().catch(e => global.logError("Smart Tray: " + e));
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    async _resolveFromTrayService() {
+        let waiting = Object.values(this.entries).filter(e => e.waitingForMap);
+        if (waiting.length === 0) return;
+
+        let map = await buildTrayProgramMap();
+        if (this._removed) return;
+
+        for (let entry of waiting) {
+            if (this.entries[entry.key] !== entry || entry.waitingForMap !== entry.idSeq) continue;
+            entry.waitingForMap = 0;
+            // No match: a native XApp icon (e.g. Mint Update) - its name is stable.
+            this._settle(entry, map.get(sortableName(entry.proxy.name || "")) || entry.role);
+        }
+    }
+
+    _settle(entry, id) {
+        if (entry.settleTimer) {
+            Mainloop.source_remove(entry.settleTimer);
+            entry.settleTimer = 0;
+        }
+        if (isProgramId(id)) entry.progId = id;
+
+        let oldId = entry.id;
+        if (oldId !== id) {
+            this._log("icon \"" + entry.role + "\" is " + id);
+            this._adoptId(entry, oldId, id);
+        }
+        entry.settled = true;
+
+        if (this.hideNewIcons && id !== UNTITLED && !this._hasSettings(id)) {
+            let hiddenList = this._getList("hidden-list");
+            hiddenList.push(id);
+            this.settings.setValue("hidden-list", hiddenList);
+        }
+
+        this._place(entry);
+        this._afterPlacementChange();
+    }
+
+    /* Give an icon its final id. Settings saved under the previous id, or
+     * under other names the same app had before (older versions stored
+     * names that apps change while running), are folded into it. */
+    _adoptId(entry, oldId, newId) {
+        let inUse = new Set(Object.values(this.entries).filter(e => e !== entry && e.id).map(e => e.id));
+        let leftovers = [];
+        let order = this._getList("icon-order");
+
+        if (isProgramId(newId)) {
+            let labels = new Set([prettyName(newId), entry.role, prettyName(entry.role)]);
+            let known = new Set([...this._getList("hidden-list"), ...this._getList("shown-list"), ...order]);
+            leftovers = Array.from(known).filter(id =>
+                id !== newId && id !== oldId && id !== UNTITLED && !id.startsWith("xembed:") &&
+                !inUse.has(id) && labels.has(prettyName(id)));
+        }
+
+        // Keep the slot when a native icon acquires its permanent program id.
+        if (newId !== UNTITLED && !order.includes(newId)) {
+            let index = order.findIndex(id => id !== UNTITLED && !inUse.has(id) &&
+                (id === oldId || leftovers.includes(id)));
+            if (index !== -1) {
+                order[index] = newId;
+                this.settings.setValue("icon-order", order);
+            }
+        }
+
+        // The entry the user last saw in the list wins; leftovers fill gaps.
+        if (oldId && oldId !== newId && oldId !== UNTITLED && this._hasSettings(oldId)) this._mergeInto(oldId, newId);
+        for (let id of leftovers) {
+            if (this._hasSettings(id)) this._mergeInto(id, newId, true);
+        }
+        for (let id of leftovers) this._forgetId(id);
+        if (oldId && oldId !== newId && oldId !== UNTITLED && !inUse.has(oldId)) this._forgetId(oldId);
+
+        entry.id = newId;
+        if (leftovers.length) this._log(newId + ": merged " + leftovers.join(", "));
+    }
+
+    /* ---------- placing icons: panel, overflow, or nowhere ---------- */
+
+    _ignoredByOtherApplet(entry) {
+        try {
+            return Main.systrayManager.getRoles().indexOf(entry.role) != -1;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    _place(entry) {
+        let where = "none";
+        if (entry.settled && !this._ignoredByOtherApplet(entry)) {
+            where = this._isHidden(entry.id) ? "overflow" : "panel";
+        }
+
+        if (where === "none") {
+            if (entry.icon) {
+                if (this.drag.entry === entry) this.drag.cancel();
+                entry.icon.destroy();
+                entry.icon = null;
+            }
+            return;
+        }
+
+        let order = this._getList("icon-order");
+        if (entry.id !== UNTITLED && !order.includes(entry.id))
+            this.settings.setValue("icon-order", [entry.id, ...order]);
+        if (!entry.icon) entry.icon = entry.legacy ? new LegacyIcon(this, entry) : new TrayIcon(this, entry);
+        let actor = entry.icon.actor;
+        let target = where === "panel" ? this.manager_container : this.popup.grid;
+        let parent = actor.get_parent();
+        if (parent !== target) {
+            if (parent) parent.remove_child(actor);
+            entry.icon.setOverflow(where === "overflow");
+            if (where === "panel") this.manager_container.add_actor(actor);
+            // The popup grid attaches the hidden icons.
+        }
+    }
+
+    _placeAll() {
+        for (let entry of Object.values(this.entries)) this._place(entry);
+        this._afterPlacementChange();
+    }
+
+    _afterPlacementChange() {
+        this._sortPanel();
+        this.popup.layout();
+        this.popup.refresh();
+    }
+
+    moveIcon(entry, hidden, at) {
+        let id = entry.id;
+        if (id === at) return;
+        let order = this._getList("icon-order");
+        if (entry.icon.inOverflow === hidden) {
+            if (!at) return;
+            // Swap exactly two slots, even if other apps are currently closed.
+            if (!order.includes(id)) order.push(id);
+            if (!order.includes(at)) order.push(at);
+            let from = order.indexOf(id), to = order.indexOf(at);
+            [order[from], order[to]] = [at, id];
+            this.settings.setValue("icon-order", order);
+            this._afterPlacementChange();
+        } else {
+            // Crossing between the panel and popup moves just the dragged app.
+            order = order.filter(key => key !== id);
+            order.splice(Math.max(0, order.indexOf(at)), 0, id);
+            this.settings.setValue("icon-order", order);
+            this._setHidden(id, hidden);
+        }
+    }
+
+    ordered(hidden) {
+        let ranks = new Map(this._getList("icon-order").map((id, i) => [id, i]));
+        let rank = id => ranks.get(id) ?? ranks.size;
+        return Object.values(this.entries)
+            .filter(e => e.icon && e.icon.inOverflow === hidden)
+            .sort((a, b) => rank(a.id) - rank(b.id) ||
+                GLib.utf8_collate(this._displayName(a.id).toLowerCase(), this._displayName(b.id).toLowerCase()));
+    }
+
+    _sortPanel() {
+        let inPanel = this.ordered(false);
+
+        this.manager_container.set_child_at_index(this._chevron, 0);
+        let i = 1;
+        for (let e of inPanel) this.manager_container.set_child_at_index(e.icon.actor, i++);
+        if (this._recorder) this.manager_container.set_child_at_index(this._recorder.actor, -1);
+    }
+
+    _layoutGridLater() {
+        if (this._layoutId) return;
+        this._layoutId = Mainloop.idle_add(() => {
+            this._layoutId = 0;
+            this.popup.layout();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _refreshIcons() {
+        for (let entry of Object.values(this.entries)) {
+            if (entry.icon) entry.icon.refresh();
+        }
+        if (this._recorder) this._recorder.refresh();
+        this._setChevronIcon();
+        this.popup.layout();
+    }
+
+    _setChevronIcon() {
+        let icon = this._chevronIcon;
+        let style = this.buttonIcon || "arrow";
+        let custom = (this.buttonCustomIcon || "").trim();
+
+        if (this.useCustomIcon && custom) {
+            let type = custom.match(/symbolic/) ? St.IconType.SYMBOLIC : St.IconType.FULLCOLOR;
+            icon.icon_type = type;
+            icon.gicon = custom.includes("/")
+                ? new Gio.FileIcon({ file: Gio.File.new_for_path(custom) })
+                : new Gio.ThemedIcon({ name: custom });
+            icon.icon_size = this.getPanelIconSize(type);
+            return;
+        }
+
+        icon.icon_type = St.IconType.SYMBOLIC;
+        icon.icon_size = this.getPanelIconSize(St.IconType.SYMBOLIC);
+
+        if (BUTTON_ICONS[style]) {
+            icon.gicon = Gio.ThemedIcon.new_from_names(BUTTON_ICONS[style]);
+            return;
+        }
+
+        // Arrow pointing to where the popup opens.
+        let name = "pan-up-symbolic";
+        switch (this.orientation) {
+            case St.Side.TOP: name = "pan-down-symbolic"; break;
+            case St.Side.LEFT: name = "pan-end-symbolic"; break;
+            case St.Side.RIGHT: name = "pan-start-symbolic"; break;
+        }
+        icon.icon_name = name;
+    }
+
+    /* ---------- open on hover, close when the pointer leaves ---------- */
+
+    _onChevronEnter() {
+        if (!this.openOnHover || this.menu.isOpen || global.settings.get_boolean("panel-edit-mode")) return;
+        this._cancelHoverOpen();
+        this._hoverId = Mainloop.timeout_add(Math.max(1, this.hoverDelay || 0), () => {
+            this._hoverId = 0;
+            if (this._chevron.hover && !this.menu.isOpen) this.menu.open(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelHoverOpen() {
+        if (this._hoverId) {
+            Mainloop.source_remove(this._hoverId);
+            this._hoverId = 0;
+        }
+    }
+
+    _onOpenOnHoverChanged() {
+        this._cancelHoverOpen();
+        if (this.openOnHover && this.menu.isOpen) this._startLeaveWatch();
+        else this._stopLeaveWatch();
+    }
+
+    // While the popup is open in hover mode, close it once the pointer has
+    // been outside the popup and the button for a moment - but never while
+    // an app's menu (opened from the popup) is showing.
+    _startLeaveWatch() {
+        this._stopLeaveWatch();
+        let outsideSince = 0;
+        this._leaveId = Mainloop.timeout_add(150, () => {
+            if (!this.menu.isOpen || !this.openOnHover) {
+                this._leaveId = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            if (this._handoff || this.drag.active) {
+                outsideSince = 0;
+                return GLib.SOURCE_CONTINUE;
+            }
+
+            let [px, py] = global.get_pointer();
+            let inside = this._pointerInsidePopup(px, py) || this._pointerInside(this._chevron, px, py);
+            let now = GLib.get_monotonic_time();
+
+            if (inside) {
+                outsideSince = 0;
+            } else if (!outsideSince) {
+                outsideSince = now;
+            } else if (now - outsideSince > Math.max(100, this.closeDelay || 500) * 1000) {
+                this._leaveId = 0;
+                this.closeOverflow();
+                return GLib.SOURCE_REMOVE;
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopLeaveWatch() {
+        if (this._leaveId) {
+            Mainloop.source_remove(this._leaveId);
+            this._leaveId = 0;
+        }
+    }
+
+    _onScaleChanged() {
+        if (this._scaleId) Mainloop.source_remove(this._scaleId);
+        this._scaleId = Mainloop.timeout_add(1500, () => {
+            this._scaleId = 0;
+            this._refreshIcons();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _onPanelEditModeChanged() {
+        let reactive = !global.settings.get_boolean("panel-edit-mode");
+        for (let entry of Object.values(this.entries)) {
+            if (entry.icon) entry.icon.actor.reactive = reactive;
+        }
+    }
+
+    /* ---------- the popup stays open while an app's menu is shown ----------
+     * The popup holds the pointer while it's open, and an app can only show
+     * its menu once we let go. So on click we release the grab but keep the
+     * popup visible, then watch the app's menu:
+     *  - no menu within 700 ms -> it was an "open the app" click: close
+     *  - menu closed with the pointer still over the popup and no new
+     *    window focused (Esc, or a click back into the popup) -> grab again
+     *  - menu closed otherwise (item chosen, clicked elsewhere) -> close */
+
+    closeOverflow() {
+        this._endHandOff();
+        this.menu.close(false);
+    }
+
+    handOff(proxy) {
+        this._endHandOff();
+
+        let mgr = this.menuManager;
+        if (!this.menu.isOpen || typeof mgr._ungrab !== "function" || typeof mgr._grab !== "function") {
+            this.closeOverflow();
+            return;
+        }
+        try {
+            mgr._ungrab();
+        } catch (e) {
+            this.closeOverflow();
+            return;
+        }
+
+        let h = {
+            proxy: proxy,
+            menuSeen: false,
+            focusAtMenu: null,
+            menuWindows: new Set(),
+            sigs: new SignalManager.SignalManager(null),
+            noMenuTimer: 0,
+            doneTimer: 0,
+            maxTimer: 0
+        };
+        this._handoff = h;
+
+        const MENU_TYPES = [Meta.WindowType.DROPDOWN_MENU, Meta.WindowType.POPUP_MENU, Meta.WindowType.MENU];
+        let sawMenu = () => {
+            if (!h.menuSeen) {
+                h.menuSeen = true;
+                h.focusAtMenu = global.display.focus_window;
+            }
+        };
+
+        // Any app menu shows up as a popup window ...
+        h.sigs.connect(global.display, "window-created", (display, win) => {
+            if (!MENU_TYPES.includes(win.get_window_type())) return;
+            sawMenu();
+            h.menuWindows.add(win);
+            h.sigs.connect(win, "unmanaged", () => {
+                h.menuWindows.delete(win);
+                this._checkHandOffDone();
+            });
+        });
+        // ... and XApp icons also report it as a property.
+        if (proxy) h.sigs.connect(proxy, "g-properties-changed", () => {
+            if (proxy.primary_menu_is_open || proxy.secondary_menu_is_open) sawMenu();
+            this._checkHandOffDone();
+        });
+        h.sigs.connect(this.menu, "open-state-changed", (m, open) => {
+            if (!open) this._endHandOff();
+        });
+
+        h.noMenuTimer = Mainloop.timeout_add(700, () => {
+            h.noMenuTimer = 0;
+            if (this._handoff === h && !h.menuSeen) this.closeOverflow();
+            return GLib.SOURCE_REMOVE;
+        });
+        h.maxTimer = Mainloop.timeout_add_seconds(120, () => {
+            h.maxTimer = 0;
+            if (this._handoff === h) this.closeOverflow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _handOffMenuOpen(h) {
+        let propOpen = false;
+        try {
+            propOpen = h.proxy && (h.proxy.primary_menu_is_open || h.proxy.secondary_menu_is_open);
+        } catch (e) { /* icon gone */ }
+        return h.menuWindows.size > 0 || propOpen;
+    }
+
+    _checkHandOffDone() {
+        let h = this._handoff;
+        if (!h || !h.menuSeen || h.doneTimer || this._handOffMenuOpen(h)) return;
+
+        // The window and the property don't change in a fixed order.
+        h.doneTimer = Mainloop.timeout_add(150, () => {
+            h.doneTimer = 0;
+            if (this._handoff !== h || this._handOffMenuOpen(h)) return GLib.SOURCE_REMOVE;
+
+            let fw = global.display.focus_window;
+            let focusChanged = fw && fw !== h.focusAtMenu;
+            let [px, py] = global.get_pointer();
+            let inside = this._pointerInsidePopup(px, py);
+
+            this._endHandOff();
+            if (focusChanged || !inside) this.closeOverflow();
+            else this._regrab();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _pointerInsidePopup(px, py) {
+        return this._pointerInside(this.menu.actor, px, py);
+    }
+
+    _pointerInside(actor, px, py) {
+        if (!actor || !actor.visible) return false;
+        let [ax, ay] = actor.get_transformed_position();
+        let [aw, ah] = actor.get_transformed_size();
+        return px >= ax && px <= ax + aw && py >= ay && py <= ay + ah;
+    }
+
+    _regrab() {
+        let mgr = this.menuManager;
+        if (!this.menu.isOpen) return;
+        try {
+            if (!mgr.grabbed) mgr._grab();
+            if (mgr.grabbed) this.menu.actor.grab_key_focus();
+            else this.menu.close(false);
+        } catch (e) {
+            this.menu.close(false);
+        }
+    }
+
+    _endHandOff() {
+        let h = this._handoff;
+        if (!h) return;
+        this._handoff = null;
+        for (let t of ["noMenuTimer", "doneTimer", "maxTimer"]) {
+            if (h[t]) {
+                Mainloop.source_remove(h[t]);
+                h[t] = 0;
+            }
+        }
+        h.sigs.disconnectAllSignals();
+        h.menuWindows.clear();
+    }
+
+    /* ---------- lifecycle ---------- */
+
+    on_applet_clicked() {
+        this.menu.toggle();
+    }
+
+    on_orientation_changed(orientation) {
+        this.orientation = orientation;
+        let vertical = orientation == St.Side.LEFT || orientation == St.Side.RIGHT;
+        this.manager_container.vertical = vertical;
+        this._orientTray();
+        this.manager_container.style = vertical ? VERTICAL_STYLE : HORIZONTAL_STYLE;
+        if (this.menu.setOrientation) this.menu.setOrientation(orientation);
+        this._refreshIcons();
+    }
+
+    on_applet_removed_from_panel() {
+        this._removed = true;
+        if (this.dispatcher) global.trayReloading = true;
+        this.drag.cancel();
+        this.closeOverflow();
+        this._cancelHoverOpen();
+        this._stopLeaveWatch();
+        this._endHandOff();
+        this.signals.disconnectAllSignals();
+
+        for (let id of [this._resolveId, this._layoutId, this._scaleId]) {
+            if (id) Mainloop.source_remove(id);
+        }
+        this._resolveId = this._layoutId = this._scaleId = 0;
+
+        for (let entry of Object.values(this.entries)) this._destroyEntry(entry);
+        this._legacy.clear();
+        this.entries = {};
+
+        if (this._recorder) {
+            this._recorder.destroy();
+            this._recorder = null;
+        }
+        this.popup.destroy();
+        this._chevronTooltip.destroy();
+        this.monitor = null;
+        this.settings.finalize();
+    }
+}
+
+function main(metadata, orientation, panelHeight, instanceId) {
+    return new SmartTrayApplet(metadata, orientation, panelHeight, instanceId);
+}
