@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.."
+uuid=smart-tray@pl
+src="$uuid/files/$uuid"
+cmp LICENSE "$src/LICENSE"
+for script in install.sh tests/*.sh; do bash -n "$script"; done
+for script in "$src"/*.js; do node --check "$script"; done
+/usr/bin/python3 - <<'PY'
+import ast
+import json
+from pathlib import Path
+from PIL import Image
+
+uuid = "smart-tray@pl"
+package = Path(uuid)
+src = package / "files" / uuid
+assert list(src.parent.iterdir()) == [src]
+assert not any(p.is_symlink() for p in package.rglob("*"))
+assert json.loads((package / "info.json").read_text())["author"] == "miknatr"
+metadata = json.loads((src / "metadata.json").read_text())
+assert metadata["uuid"] == uuid and metadata["name"] == "Smart Tray"
+assert metadata["max-instances"] == 1
+schema = json.loads((src / "settings-schema.json").read_text())
+for key in ["hidden-list", "shown-list", "icon-order"]:
+    assert schema[key] == {"type": "generic", "default": []}
+for path in Path("tests").glob("*.py"):
+    ast.parse(path.read_text(), filename=str(path))
+for path in [src / "icon.png", package / "screenshot.png"]:
+    with Image.open(path) as image:
+        assert image.format == "PNG" and not image.info
+        image.verify()
+PY
+xgettext "$src/po/$uuid.pot" -o /dev/null
+
+# No desktop required. Check both Smart Tray profile locations in a private home.
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+export HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$work/no-bus" GSETTINGS_BACKEND=keyfile
+profiles="$XDG_CONFIG_HOME/cinnamon/spices"
+legacy="$HOME/.cinnamon/configs/$uuid/$uuid.json"
+old="$profiles/tray-overflow@electricar/tray-overflow@electricar.json"
+new="$profiles/$uuid/$uuid.json"
+mkdir -p "$(dirname "$old")" "$(dirname "$legacy")"
+echo '{"hidden-list":{"value":["sample"]}}' > "$old"
+cp "$old" "$work/original"
+./install.sh
+diff -r "$src" "$XDG_DATA_HOME/cinnamon/applets/$uuid"
+[[ ! -e $new ]]
+echo '{}' > "$legacy"
+./install.sh --migrate
+[[ ! -e $new ]]
+mv "$legacy" "$work/legacy"
+./install.sh --migrate
+cmp "$old" "$new"
+[[ $(stat -c '%a' "$new") == 600 ]]
+echo '{"icon-order":{"value":["first","second"]}}' > "$new"
+cp "$new" "$work/current"
+./install.sh --migrate
+cmp "$new" "$work/current"
+cmp "$old" "$work/original"
+echo 'PASS: syntax, metadata, assets, local installation, migration and preferences'

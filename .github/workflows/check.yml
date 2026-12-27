@@ -1,0 +1,30 @@
+name: Check Smart Tray
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install check dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext python3-pil shellcheck
+      - name: Check syntax, metadata, assets and installer
+        run: |
+          shellcheck install.sh tests/*.sh
+          tests/check.sh
+      - name: Run the reviewed Cinnamon Spices validator
+        env:
+          REVISION: fe68fcb2d423d61a2bac02016e2d1bf6c013b127
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/linuxmint/cinnamon-spices-applets/$REVISION/validate-spice" -o "$RUNNER_TEMP/validate-spice"
+          cd "$RUNNER_TEMP"
+          echo "3b74a9b8360314ebb42ece78fe3215513144f8b64078e327ca0c03c9d8b63928  validate-spice" | sha256sum -c -
+          cp -R "$GITHUB_WORKSPACE/smart-tray@pl" .
+          /usr/bin/python3 validate-spice smart-tray@pl
