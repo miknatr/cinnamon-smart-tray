@@ -372,22 +372,54 @@ var LegacyIcon = class LegacyIcon {
         this.applet = applet;
         this.entry = entry;
         this.inOverflow = false;
-        this.slot = new St.Bin({child: entry.legacy});
+        // On Cinnamon 6.6 unmapping a TrayIcon can permanently detach its
+        // compositor source. Keep it mapped and move only the view between
+        // the panel and popup.
+        this.slot = new Clutter.Clone({source: entry.legacy.get_source()});
+        this._sourceId = entry.legacy.connect("notify::source", icon => this.slot.set_source(icon.get_source()));
         this.actor = new St.Bin({
             reactive: !global.settings.get_boolean("panel-edit-mode"),
             track_hover: true, child: this.slot
         });
         this._wasReactive = entry.legacy.reactive;
+        this._opacity = entry.legacy.opacity;
         entry.legacy.reactive = false;
+        entry.legacy.opacity = 0;
+        this.slot.connect("notify::allocation", () => this._queuePosition());
+        this.slot.connect("notify::mapped", () => this._queuePosition());
         this.actor.connect("event", (_, event) => {
+            let type = event.type();
+            // The grid can scroll without changing the slot's local allocation.
+            if (type === Clutter.EventType.ENTER) this._positionWindow();
             if (applet.drag.handleEvent(entry, event)) return Clutter.EVENT_STOP;
             // Leave Ctrl+right-click to Cinnamon. Never send an unpaired release.
-            let type = event.type();
             if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE)
                 return Clutter.EVENT_PROPAGATE;
             return entry.legacy.handle_event(type, event);
         });
         this.refresh();
+        Main.uiGroup.add_actor(entry.legacy);
+    }
+
+    _queuePosition() {
+        if (!this.slot.mapped || this._positionId) return;
+        this._positionId = Mainloop.idle_add(() => {
+            this._positionId = 0;
+            this._positionWindow();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _positionWindow() {
+        // Cinnamon forwards clicks relative to the native X11 window.
+        if (!this.slot.mapped || !this.slot.has_allocation()) return;
+        let [x, y] = this.slot.get_transformed_position();
+        // A newly attached tile can still have a degenerate parent transform.
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        // The native request can arrive after the initial map.
+        let native = this._sizeWindow(this.slot.width);
+        this.entry.legacy.set_position(Math.round(x + (this.slot.width - native) / 2),
+                                       Math.round(y + (this.slot.height - native) / 2));
     }
 
     get isVisible() {
@@ -406,7 +438,10 @@ var LegacyIcon = class LegacyIcon {
         let size = (this.inOverflow ? this.applet.overflowIconSize :
             this.applet.getPanelIconSize(St.IconType.FULLCOLOR)) * global.ui_scale;
         this.slot.set_size(size, size);
+        this._sizeWindow(size);
+    }
 
+    _sizeWindow(size) {
         // Proton draws into a fixed native square (often 20px). Resizing
         // the X window alone leaves the image in the top left on HiDPI.
         // Keep the window at its requested size and scale Cinnamon's clone.
@@ -417,9 +452,8 @@ var LegacyIcon = class LegacyIcon {
             let [, height] = icon.window.get_preferred_height();
             if (width === height && width >= 12) native = Math.min(width, size);
         }
-        icon.set_size(native, native);
-        icon.set_pivot_point(0.5, 0.5);
-        icon.set_scale(size / native, size / native);
+        if (icon.width !== native || icon.height !== native) icon.set_size(native, native);
+        return native;
     }
 
     click(press, release) {
@@ -429,10 +463,13 @@ var LegacyIcon = class LegacyIcon {
     }
 
     destroy() {
-        this.entry.legacy.reactive = this._wasReactive;
-        this.entry.legacy.set_scale(1, 1);
-        this.entry.legacy.set_pivot_point(0, 0);
-        this.slot.set_child(null);
+        let icon = this.entry.legacy;
+        icon.disconnect(this._sourceId);
+        if (this._positionId) Mainloop.source_remove(this._positionId);
         this.actor.destroy();
+        Main.uiGroup.remove_child(icon);
+        icon.opacity = this._opacity;
+        icon.reactive = this._wasReactive;
+        icon.set_position(0, 0);
     }
 };

@@ -29,6 +29,8 @@ The file icon check measures the image inside its tile on the panel and in the g
 
 A test notifier on the private bus supplies a bogus PID in its title. The applet must recognize the actual bus owner instead. The Steam case uses a GTK status icon with a Steam window class and an empty Battle.net directory in a synthetic prefix. It does not start Steam, Wine, Proton or Battle.net.
 
+The XEmbed test draws a fixed 16px magenta square in the top left of the client window. It counts rendered pixels in the grid after moving the icon, reopening the popup and restarting Cinnamon. It also checks the screen coordinates received by the client on right-click. On Cinnamon 6.6, unmapping the original tray actor can disconnect its compositor source. Smart Tray keeps that actor mapped and transparent, and displays a clone of the same source in the active tile.
+
 The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland disabled. It verifies XApp registration, the management page, visibility changes, artwork updates, reloads and the absence of an XEmbed dispatcher. It does not exercise native Wayland pointer input or mixed-scale displays.
 
 ## Assets and translations

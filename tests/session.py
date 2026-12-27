@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("XApp", "1.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, XApp
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, XApp
 
 root = Path.home()
 if not (os.environ.get("GSETTINGS_BACKEND") == "keyfile" and
@@ -89,6 +89,20 @@ def check_file_icon(icon):
     assert width == height == size * scale, (width, height, size, scale)
 
 
+def check_legacy_scale():
+    def painted():
+        x, y = map(int, centre("legacy.icon.actor"))
+        size = evaluate("a.overflowIconSize") * scale
+        image = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x - size // 2, y - size // 2, size, size)
+        data = image.get_pixels()
+        stride = image.get_rowstride()
+        pixels = sum(data[row * stride:row * stride + size * 3].count(b"\xff\x00\xff") for row in range(size))
+        return pixels >= (size - 2) ** 2
+
+    # A full-size actor can still show the raw 16px X11 window in one corner.
+    wait(painted)
+
+
 def menu_size(scroll="scroll"):
     return evaluate("((adj) => [a.menu.actor.height, adj.upper, adj.page_size])"
                     f"(a.popup.{scroll}.get_vscroll_bar().get_adjustment())")
@@ -141,9 +155,13 @@ def release(button):
 
 def check_legacy_menu(in_popup):
     before = hold_legacy(3)
+    x, y = map(int, centre("legacy.icon.actor"))
     release(3)
     wait(lambda: legacy_menu.get_mapped() and len(legacy_buttons) >= before + 2)
     assert legacy_buttons[before:] == [("press", 3), ("release", 3)], legacy_buttons
+    # Check the root coordinates the app actually receives, including after a swap.
+    rx, ry = press_positions[-1]
+    assert abs(x - rx) <= 1 and abs(y - ry) <= 1, (x, y, rx, ry)
     if in_popup:
         wait(lambda: evaluate("a._handoff?.menuSeen"))
     subprocess.run(["xdotool", "key", "Escape"], check=True)
@@ -240,8 +258,16 @@ try:
         sys.exit(0)
     GLib.set_prgname("steam_app_1234")
     Gdk.set_program_class("steam_app_1234")
-    legacy = Gtk.StatusIcon.new_from_icon_name("applications-games")
+    # Like Proton, draw a fixed square from the top left of the XEmbed window.
+    square = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 16, 16)
+    square.fill(0xff00ffff)
+    legacy = Gtk.StatusIcon.new_from_pixbuf(square)
+    plug = next(w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Plug))
+    plug.get_child().set_halign(Gtk.Align.START)
+    plug.get_child().set_valign(Gtk.Align.START)
     legacy_buttons = []
+    press_positions = []
+    legacy.connect("button-press-event", lambda _, e: press_positions.append((e.x_root, e.y_root)))
     legacy.connect("button-press-event", lambda _, e: legacy_buttons.append(("press", e.button)))
     legacy.connect("button-release-event", lambda _, e: legacy_buttons.append(("release", e.button)))
     legacy_menu = Gtk.Menu()
@@ -317,6 +343,7 @@ try:
     wait(lambda: not evaluate("a._isHidden('inactive')"))
     evaluate("a.popup._page(false)")
     time.sleep(.25)
+    check_legacy_scale()
     expected = order(True)[::-1]
     legacy_id = evaluate("legacy.id")
     drag("legacy.icon.actor", "a.ordered(true).find(e => !e.legacy).icon.actor")
@@ -332,11 +359,12 @@ try:
     move_to("global.stage")
     assert not evaluate("!!a.drag.clone")
     subprocess.run(["xdotool", "key", "Escape"], check=True)
-    wait(lambda: evaluate("!a.menu.isOpen && !a.drag.active"))
+    wait(lambda: evaluate("!a.menu.actor.mapped && !a.drag.active"))
     release(3)
     assert len(legacy_buttons) == before and not legacy_menu.get_mapped()
     evaluate("a.menu.open(false)")
     wait(lambda: evaluate("legacy.icon.actor.mapped"))
+    check_legacy_scale()
     check_legacy_menu(in_popup=True)
     evaluate("a.closeOverflow()")
     for _ in range(10):
@@ -369,11 +397,15 @@ try:
     wait_for_desktop(log_start)
     wait(lambda: order(True) == expected and evaluate("legacy?.name === 'Battle.net'"))
 
+    evaluate("a.menu.open(false)")
+    check_legacy_scale()
+    evaluate("a.closeOverflow()")
+
     # Keep both providers populated through a switch to Cinnamon's light theme.
     Gio.Settings.new("org.cinnamon.theme").set_string("name", "Mint-Y-Aqua")
     Gio.Settings.sync()
     wait(lambda: evaluate("imports.ui.main.themeManager.themeDirectory?.endsWith('/Mint-Y-Aqua/cinnamon')"))
-    assert order(True) == expected
+    wait(lambda: order(True) == expected)
 
     # The new app sorts last alphabetically but must appear first on the panel.
     evaluate("a.setAllHidden(false)")
