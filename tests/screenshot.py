@@ -108,7 +108,7 @@ def capture(evaluate, wait, scale, set_colors, is_demo, directory=None):
     time.sleep(.6)
     if is_demo:
         from demo import Demo
-        Demo(evaluate, set_colors, scale).record()
+        Demo(desktop, evaluate, set_colors, scale).record()
         return
 
     def save_corner(path, width, height):

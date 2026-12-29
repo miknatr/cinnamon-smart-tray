@@ -48,7 +48,7 @@ The Wayland test runs Cinnamon as a nested compositor inside Xvfb with Xwayland 
 
 ## Assets and translations
 
-The [capture driver](tests/screenshot.py) runs XApp test clients in the private Cinnamon desktop. It uses Mint-Y-Sand, the stock green Linux Mint wallpaper and the installed Flameshot, CopyQ and Blueman icons. Recording the [README demo](artwork/smart-tray.gif) also requires FFmpeg with X11 capture. The driver drags Flameshot with the X11 pointer, checks the resulting order and switches color modes.
+The [capture driver](tests/screenshot.py) runs XApp test clients in the private Cinnamon desktop. It uses Mint-Y-Sand, the stock green Linux Mint wallpaper and the installed Flameshot, CopyQ and Blueman icons. Recording the [README demo](artwork/smart-tray.gif) also requires FFmpeg with X11 capture, Python Cairo and the Ubuntu font. The driver drags Flameshot with the X11 pointer, checks the resulting order and switches color modes. Edit `STEPS` in [tests/demo.py](tests/demo.py) to change the captions drawn on the wallpaper during recording.
 
 Both commands accept an optional directory of local tray icons. Use the lowercase app names from `GRID` and `PANEL` with a `.png`, `.svg` or `-symbolic.svg` suffix. For example, `copyq.png` overrides the theme icon and `telegram-symbolic.svg` uses Cinnamon's symbolic rendering. Without these files, the examples use the installed theme. System Reports and Update Manager fill the slots for ZapZap and Whisperio if their icons are unavailable.
 
