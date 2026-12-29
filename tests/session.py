@@ -27,7 +27,12 @@ assert config.read_bytes() == original and config.stat().st_mode & 0o777 == 0o60
 Gio.Settings.new("org.cinnamon.desktop.interface").set_uint("scaling-factor", scale)
 Gio.Settings.new("org.cinnamon.theme").set_string("name", "Mint-Y-Dark-Aqua")
 settings = Gio.Settings.new("org.cinnamon")
-settings.set_strv("enabled-applets", ["panel1:right:0:smart-tray@miknatr:1"])
+capture_mode = len(sys.argv) > 1 and sys.argv[1] in ("--screenshot", "--demo")
+applets = ["panel1:right:0:smart-tray@miknatr:1"]
+if capture_mode:
+    applets.append("panel1:right:1:spacer@cinnamon.org:2")
+    Gio.Settings.new("org.cinnamon.desktop.interface").set_int("cursor-size", 18)
+settings.set_strv("enabled-applets", applets)
 Gio.Settings.sync()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 events = []
@@ -556,9 +561,9 @@ try:
     if wayland:
         check_wayland()
         sys.exit(0)
-    if sys.argv[1:] in (["--screenshot"], ["--demo"]):
+    if capture_mode:
         from screenshot import capture
-        capture(evaluate, wait, scale, set_colors, is_demo=sys.argv[1] == "--demo")
+        capture(evaluate, wait, scale, set_colors, sys.argv[1] == "--demo", *sys.argv[2:])
         check_log()
         sys.exit(0)
     GLib.set_prgname("steam_app_1234")

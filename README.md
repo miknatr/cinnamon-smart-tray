@@ -2,7 +2,7 @@
 
 Pin frequently used apps to the panel. Keep everything else in a compact grid behind one arrow. A hidden app stays there even when its icon changes.
 
-![Drag Mail from the grid to the panel, swap it with Calendar and drop it on the arrow to hide it again. Grayscale can apply to the panel alone or to both groups.](artwork/smart-tray.gif)
+![Flameshot swaps places with Steam in the grid, moves to the panel, swaps with Slack and returns to the grid when dropped on the arrow. Grayscale applies first to the panel, then to both groups.](artwork/smart-tray.gif)
 
 **Cinnamon Spices publication is pending.** This checkout contains the complete applet, a per-user installer and isolated tests.
 
@@ -60,15 +60,16 @@ You can customize the panel button, count, hover delays, icon size and maximum c
 
 Some apps send only text, such as **15°C**. On a vertical panel or in the grid, Smart Tray shows up to five characters directly. For longer or multiline values, hover over the information icon to read the full text.
 
-| Hidden icons | Manage icons |
-| --- | --- |
-| ![Eight icons in the grid above four pinned icons](smart-tray@miknatr/screenshot.png) | ![Show on panel switches enabled for Audio, Calendar, Console and Vault and disabled for Backup and Chat](artwork/manage-icons.png) |
+<p>
+  <img src="smart-tray@miknatr/screenshot.png" width="376" alt="Eight hidden icons above Telegram, Slack, CopyQ and Whisperio on the panel">
+  <img src="artwork/manage-icons.png" width="264" alt="Manage icons with Show on panel enabled for CopyQ, Slack, Telegram and Whisperio and disabled for 1Password and Flameshot">
+</p>
 
 ### Grayscale icons
 
 Grayscale reduces visual noise on a busy panel. You can keep the grid in color so apps are still easy to recognize when you open it.
 
-![The same eight tray icons in their original colors above and in grayscale below, with their shapes and positions unchanged](artwork/grayscale.png)
+![The same panel from Flameshot to Whisperio in original colors on top and grayscale below](artwork/grayscale.png)
 
 Right-click the arrow and open **Configure → Icon colors**. Choose **Grayscale on the panel** or **Grayscale on the panel and in the grid**. Both work even when an app only provides a color icon. Labels, menus, switches and the screen recording indicator keep their colors.
 
